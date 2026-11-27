@@ -31,9 +31,20 @@ export async function mountLens(A, { bm, fly }) {
     if ((p?.atlas ?? null) !== MODE) { location.href = `${location.pathname}${p?.atlas ? `?atlas=${encodeURIComponent(p.atlas)}` : ""}${p ? `#project:${encodeURIComponent(id)}` : ""}`; return; }
     cur = p ? id : null; sel.value = cur ?? "";
     document.body.classList.toggle("lens", !!cur);
+    if (!cur) document.body.classList.remove('reference-project');
     if (!cur) { if (location.hash.startsWith("#project:")) history.replaceState(null, "", location.pathname + location.search); return bm.setCustom(null); }
     history.replaceState(null, "", `${location.pathname}${location.search}#project:${cur}`);
     const J = ids?.includes(cur) ? await get(`./data/project.${cur}.json`) : null;
+    if (cur !== id) return;
+    document.body.classList.toggle('reference-project', !!J?.references);
+    if (J?.references) {
+      const { adaptReferenceProject } = await import('./reference-project.js');
+      if (cur !== id) return;
+      const data = adaptReferenceProject(J.references, p.name);
+      const box = bm.setCustom(data);
+      if (box) setTimeout(() => { if (cur === id) fly(box, 850, 14, true); }, 280);
+      return;
+    }
     const comps = W.components.filter((c) => c.product === cur);
     // Posts: pinned refs that are your bookmarks, plus posts your asks and components link.
     const posts = new Map(), cards = [];
@@ -60,7 +71,8 @@ export async function mountLens(A, { bm, fly }) {
         ${st ? `<p><em class="st-${esc(st.value)}">${esc(st.value)}</em> ${esc(st.why ?? "")} <small>· ${esc(st.source)} ${st.checked ? ago(st.checked) + " ago" : ""}</small></p>` : ""}
         ${p.deadlineLabel ? `<p><small>Due</small> ${esc(p.deadlineLabel)}</p>` : ""}
         ${p.metrics?.length ? `<div class="ln-metrics">${p.metrics.map(([k, v]) => `<span><b>${esc(v)}</b>${esc(k)}</span>`).join("")}</div>` : ""}</section>`,
-      sec("User journey", J?.screens.length, `<a class="ln-open" href="#work:${esc(cur)}">Open the storyboard →</a><div class="ln-phases">${phases.map(([ph, l]) => `<div><small>${esc(ph.name)}</small><div class="ln-shots">${l.map((s) => `<a href="#work:${esc(cur)}@${esc(s.id)}" title="${esc(s.name)}">${s.shot ? `<img loading="lazy" src="${esc(src(s.shot))}" alt="" />` : ""}<span>${esc(s.name)}</span></a>`).join("")}</div></div>`).join("")}</div>`),
+      ...(J?.lists ?? []).map((l) => sec(esc(l.title), l.rows.length, `<ul class="ln-list">${l.rows.map((r) => `<li><a href="${esc(r.url)}" target="_blank" rel="noopener"><b>${esc(r.name)}</b></a><small>${esc(r.meta ?? "")}${r.via ? ` · via <a href="${esc(r.via.url)}" target="_blank" rel="noopener">${esc(r.via.label)}</a>` : ""}</small></li>`).join("")}</ul>`)),
+      sec("User journey", J?.screens.length, `<a class="ln-open" href="#work:${esc(cur)}">Open the storyboard →</a><div class="ln-phases">${(J?.lists ? [] : phases).map(([ph, l]) => `<div><small>${esc(ph.name)}</small><div class="ln-shots">${l.map((s) => `<a href="#work:${esc(cur)}@${esc(s.id)}" title="${esc(s.name)}">${s.shot ? `<img loading="lazy" src="${esc(src(s.shot))}" alt="" />` : ""}<span>${esc(s.name)}</span></a>`).join("")}</div></div>`).join("")}</div>`),
       sec("Repos", p.repos?.length, `<ul class="ln-list">${(p.repos ?? []).map((r) => { const ci = W.ci?.[r.gh]; return `<li><a href="https://github.com/${esc(r.gh)}" target="_blank" rel="noopener"><b>${esc(r.gh)}</b></a> ${ci ? `<a href="${esc(ci.url)}" target="_blank" rel="noopener"><em class="st-${ci.conclusion === "success" ? "ok" : "at-risk"}">CI ${esc(ci.conclusion ?? "?")}</em></a>` : ""}<small>${r.ok === false && r.why ? esc(r.why) : `${esc(r.head ?? "")} · ${esc(r.headMsg ?? "")} · ${r.headAt ? ago(r.headAt) : ""}`}</small></li>`; }).join("")}</ul>`),
       sec("Pull requests", prs.length, `<ul class="ln-list">${prs.slice(0, 8).map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">#${x.number} ${esc(x.title)}</a><small>${esc(x.state.toLowerCase())}${x.draft ? " · draft" : ""} · ${x.checks ? `${x.checks.pass}✓ ${x.checks.fail ? x.checks.fail + "✗" : ""}` : ""} · ${ago(x.t)}</small></li>`).join("")}</ul>`),
       // Built on: the outside parts this project uses (its portals) and the repos its own parts are also in, so the

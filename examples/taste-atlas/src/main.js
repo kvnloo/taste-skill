@@ -88,7 +88,7 @@ svg.addEventListener("pointerup", (e) => {
   if (tile) { if (A.view.focus === tile.tech) A.openPost(tile.id); else go(tile.tech); return; }
   const id = e.target.closest?.(".node")?.dataset.id;
   if (id) go(id === A.view.focus ? (A.graph.byId.get(id).parent?.id ?? "root") : id);
-  else go("root");
+  else if (!document.body.classList.contains('reference-project')) go("root");
 });
 svg.addEventListener("wheel", (e) => {
   e.preventDefault(); tween = null;

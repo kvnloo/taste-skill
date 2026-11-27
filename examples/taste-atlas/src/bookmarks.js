@@ -118,7 +118,7 @@ export async function mountBookmarks(A, { go, fly }) {
   // Posts the taxonomy never placed (unsorted bookmarks, YouTube, stars, LinkedIn) connect to nothing on the atlas:
   // they stay off the canvas unless "Unsorted" is switched on; search and the Library still list them.
   let loose = localStorage.getItem("taste:loose") === "1";
-  const visible = (t) => (!t.outer || loose) && !hidden.has(t.b.layer ?? "saved");
+  const visible = (t) => t.reference || ((!t.outer || loose) && !hidden.has(t.b.layer ?? "saved"));
   // The overview fits every visible outer layer as well as the taxonomy.
   const outerBox = () => (loose ? [...groups.values()].filter((g) => !g.layerRow && !hidden.has(g.layer)).map((g) => g.box) : []);
   A.extraBounds = (ids) => [...[...ids].map((k) => ext.get(k)).filter(Boolean), ...(ids.has?.(A.graph.root.id) ? outerBox() : [])];
@@ -221,8 +221,12 @@ export async function mountBookmarks(A, { go, fly }) {
   // Filter refit, ported from Sound Atlas (music-atlas setTracks morph + flyToIds): a project or board keeps only its
   // posts, so they leave their seats on the full ring, glide into one packed block just outside the graph on the side
   // most of them came from, and the caller fits the camera to the block. Clearing the filter glides every tile home.
-  let pack = null, packed = false, onCanvas = [];
+  let pack = null, packed = false, onCanvas = [], referenceBox = null;
   function compact(c) {
+    for (let i = tiles.length - 1; i >= 0; i--) if (tiles[i].reference) {
+      const [t] = tiles.splice(i, 1); thumbs.delete(t); t.full?.close?.();
+    }
+    if (hoverTile?.reference) hoverTile = null;
     for (const t of tiles) { t.hx ??= t.x; t.hy ??= t.y; t.fx = t.x; t.fy = t.y; t.tx = t.hx; t.ty = t.hy; }
     let box = null;
     const sel = c?.ids && c.pack ? tiles.filter((t) => visible(t) && (c.ids.has(t.b.id) || c.near?.has(t.b.id))) : [];
@@ -235,6 +239,15 @@ export async function mountBookmarks(A, { go, fly }) {
       box = [cx - w / 2 - T / 2, cy - h / 2 - T / 2, cx + w / 2 + T / 2, cy + h / 2 + T / 2];
     }
     const moving = tiles.filter((t) => t.fx !== t.tx || t.fy !== t.ty);
+    if (c?.clusters?.length) {
+      const columns = innerWidth <= 700 ? 3 : 4, pitch = T + 8, w = pitch * 4 + 32, h = pitch * 3 + 44;
+      c.clusters.forEach(({label, refs}, i) => {
+        const x = R0 + 480 + i % columns * w, y = Math.floor(i / columns) * h;
+        refs.forEach((b, j) => tiles.push({b, id:label, x:x + j % 4 * pitch, y:y + Math.floor(j / 4) * pitch, reference:true, label:j === 0 ? label : null, color:'#888', full:null}));
+      });
+      box = [R0 + 480 - T/2, -T/2 - 24, R0 + 480 + columns*w - 32 - pitch + T/2, Math.ceil(c.clusters.length / columns)*h - h + 2*pitch + T/2];
+    }
+    referenceBox = c?.clusters ? box : null;
     pack = moving.length ? { t0: performance.now(), ms: 700, moving } : null; packed = !!box; dirty++;
     return box;
   }
@@ -280,7 +293,7 @@ export async function mountBookmarks(A, { go, fly }) {
       ctx.globalAlpha = on ? 1 : custom?.ids ? 0.2 : 0.06;
       if (on && px >= 3 && t.x > vx0 + T && t.x < vx1 - T && t.y > vy0 + T && t.y < vy1 - T) seen.push(t);
       const x = t.x - T / 2, y = t.y - T / 2, sp = spriteAt.get(t.b.id), h = hires[t.b.id];
-      if (on && t.b.thumb && (dp > (sprite2 ? 170 : 72) || (!sp && px >= 6)) && !t.full && budget-- > 0) { t.full = "loading"; bitmap("./data/" + t.b.thumb).then((im) => { t.full = im; useThumb(t); dirty++; }, (e) => { t.full = "error"; console.error("thumb:", e.message); }); }
+      if (on && t.b.thumb && (dp > (sprite2 ? 170 : 72) || (!sp && px >= (t.reference ? 3 : 6))) && !t.full && budget-- > 0) { t.full = "loading"; bitmap("./data/" + t.b.thumb).then((im) => { t.full = im; useThumb(t); dirty++; }, (e) => { t.full = "error"; console.error("thumb:", e.message); }); }
       const want = on && dp > 500 && h && stillFor(h, dp);
       if (want && t.big !== "loading" && t.big !== "error" && (t.bigW ?? 0) < want[1] && bigBudget-- > 0) {
         const prev = t.big; t.big = "loading";
@@ -299,6 +312,8 @@ export async function mountBookmarks(A, { go, fly }) {
         ctx.fillStyle = t.b.rgb ?? t.color ?? opById[t.op].color; ctx.fillRect(x, y, T, T);
         if (!t.b.thumb && px >= 16) { ctx.fillStyle = "#fff"; ctx.font = `600 ${T * 0.36}px Inter, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(t.b.title ?? t.b.author ?? "").split(/\s+/).slice(0, 2).map((w) => w[0] ?? "").join("").toUpperCase(), t.x, t.y); }
       }
+      if (t.reference && custom?.panel.selected(t.b.id)) { ctx.strokeStyle = '#d7b986'; ctx.lineWidth = 2 / c.s; ctx.strokeRect(x, y, T, T); }
+      if (t.label && px >= 18) { ctx.fillStyle = dark ? '#ece8df' : '#1b1a17'; ctx.font = `600 ${Math.min(20, 12/c.s)}px system-ui`; ctx.textBaseline = 'bottom'; ctx.textAlign = 'left'; ctx.fillText(t.label, x, y-4, 186); }
       if ((h?.clip || h?.clip_hd) && on && px >= 28 && !v) { // small play mark so you can see which tiles move before they start
         ctx.globalAlpha = 0.85; ctx.fillStyle = "#000"; const r = Math.min(T * 0.12, 9 / c.s); ctx.beginPath(); ctx.arc(x + T - r * 1.6, y + r * 1.6, r, 0, 7); ctx.fill();
         ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(x + T - r * 1.95, y + r * 1.15); ctx.lineTo(x + T - r * 1.95, y + r * 2.05); ctx.lineTo(x + T - r * 1.15, y + r * 1.6); ctx.fill();
@@ -333,10 +348,10 @@ export async function mountBookmarks(A, { go, fly }) {
   const tileAtXY = (cx, cy) => {
     const c = A.view.cam, ox = c.cx ?? innerWidth / 2, oy = c.cy ?? innerHeight / 2;
     const wx = (cx - ox) / c.s + c.x, wy = (cy - oy) / c.s + c.y;
-    return tiles.find((t) => Math.abs(t.x - wx) <= T / 2 && Math.abs(t.y - wy) <= T / 2 && visible(t) && (!lit || lit.has(t.id))) ?? null;
+    return tiles.find((t) => Math.abs(t.x - wx) <= T / 2 && Math.abs(t.y - wy) <= T / 2 && visible(t) && (custom?.ids ? custom.ids.has(t.b.id) : !lit || lit.has(t.id))) ?? null;
   };
-  A.tileAt = (e) => { if (e.target.closest?.(".node")) return null; const t = tileAtXY(e.clientX, e.clientY); return t && { tech: t.outer ? A.view.focus : t.id, id: t.b.id }; };
-  A.openPost = (id) => detail(byId.get(id));
+  A.tileAt = (e) => { if (e.target.closest?.(".node")) return null; const t = tileAtXY(e.clientX, e.clientY); return t && { tech: t.outer || t.reference ? A.view.focus : t.id, id: t.b.id }; };
+  A.openPost = (id) => { if (custom?.panel && custom.ids.has(id)) { custom.panel.toggle(id).then(() => dirty++); return; } detail(byId.get(id)); };
   document.getElementById("atlas").addEventListener("pointermove", (e) => {
     if (e.pointerType !== "mouse" || e.buttons) return;
     const t = e.target.closest?.(".node") ? null : tileAtXY(e.clientX, e.clientY);
@@ -439,7 +454,7 @@ export async function mountBookmarks(A, { go, fly }) {
   let subject = null, open = lib || innerWidth > 700, wide = lib, last = null, shown = lib ? 180 : 60, custom = null; // custom: a work node's pages + linked posts (src/work.js)
   addEventListener("taste:view", (e) => { const w = e.detail.view === "library"; if (w === wide) return; wide = w; if (w) open = true; shown = w ? 180 : 60; draw(); });
   const toggleWide = () => setView(wide ? "atlas" : "library");
-  const refit = () => A.refit?.() || go(A.view.focus); // the shelf changed the free area: re-fit what is in view (a Work node keeps its own)
+  const refit = () => referenceBox ? fly(referenceBox, 560, 14, true) : A.refit?.() || go(A.view.focus);
   const under = (id) => {
     const n = A.graph.byId.get(id) ?? A.graph.root;
     const t = n.level === 4 ? n.parent : n;
@@ -468,8 +483,10 @@ export async function mountBookmarks(A, { go, fly }) {
           <span class="meta"><em style="background:${op.color}"></em>${esc(t?.name ?? LAYERS[b.layer])} · ${esc(who)}</span></a>`;
       }).join("")}</div>${list.length > shown ? `<button class="more">Show ${Math.min(wide ? 180 : 60, list.length - shown)} more</button>` : ""}
       <footer>${esc(data.method)} · labels are estimates</footer>`;
+    if (custom?.panel && !query) { shelf.querySelector('.grid').append(custom.panel.root); shelf.classList.add('reference-shelf'); }
   }
   shelf.addEventListener("click", (e) => {
+    if (e.target.closest('.atlas-references')) return;
     if (e.target.closest(".clr")) { e.preventDefault(); setQuery(""); document.getElementById("q").value = ""; return; }
     if (e.target.closest(".wid")) { toggleWide(); return; }
     if (e.target.closest(".tog") || (innerWidth <= 700 && e.target.closest("header"))) { if (wide) { setView("atlas"); open = false; } else open = !open; draw(); setTimeout(refit, 270); }
@@ -508,7 +525,7 @@ export async function mountBookmarks(A, { go, fly }) {
   pane.addEventListener("click", (e) => { if (e.target.closest(".cp-x")) return togglePane(); const a = e.target.closest("[data-cpost]"); if (a) { e.preventDefault(); detail(byId.get(a.dataset.cpost)); } });
   pane.addEventListener("pointerover", (e) => { const id = e.target.closest("[data-cpost]")?.dataset.cpost; const t = id ? onCanvas.find((x) => x.b.id === id) ?? null : null; if (t !== hoverTile) { hoverTile = t; dirty++; } });
   (function poll(now) {
-    if (A.view.focus !== last) { last = A.view.focus; pickKey = null; custom = null; if (packed) compact(null); litFor = null; shown = 60; draw(); }
+    if (A.view.focus !== last) { last = A.view.focus; pickKey = null; if (!custom?.panel) { custom = null; if (packed) compact(null); } litFor = null; shown = 60; draw(); }
     tune(now); paneTick(now);
     paint(); requestAnimationFrame(poll);
   })(0);
@@ -521,7 +538,7 @@ export async function mountBookmarks(A, { go, fly }) {
   // Hooks for the Work layer (src/work.js): its own layer toggle, a shelf list, where a post's tile sits, any post by id.
   const addLayer = (k, name, n, col) => { LAYERS[k] = name; LCOL[k] = col; counts.set(k, n); drawBar(); };
   // Returns the packed block's world box when c.pack asked for the refit (null otherwise): fly the camera there.
-  const setCustom = (c) => { custom = c; dirty++; if (c) { pickKey = null; if (innerWidth > 700) open = true; } shown = 60; draw(); return c?.pack || packed ? compact(c) : null; };
+  const setCustom = (c) => { custom = c; dirty++; if (c) { pickKey = null; if (innerWidth > 700) open = true; } if (c?.panel) { query = ''; c.panel.loaded.then(() => dirty++); c.panel.root.addEventListener('atlas:pick', () => dirty++); } shown = 60; draw(); return c?.pack || packed ? compact(c) : null; };
   const tileOf = (id) => tiles.find((t) => t.b.id === id && visible(t)) ?? null;
   return { pick, findGroups, groups, hidden, addLayer, setCustom, tileOf, byId, tilesShown: () => tiles.filter(visible).length, hires: () => hires, lod: () => ({ limit, fps0, thumbs: thumbs.size, sprite2: !!sprite2, onCanvas: onCanvas.length, packed, playing: [...playing].map(([t, v]) => ({ id: t.b.id, ready: v.readyState, t: +v.currentTime.toFixed(2), src: v.src.split("/data/")[1], w: v.videoWidth })), big: big.size, bigW: Math.max(0, ...[...big.values()].map((im) => im?.width ?? 0)), hires: Object.keys(hires).length, tiles: tiles.filter((t) => hires[t.b.id]?.clip).slice(0, 40).map((t) => ({ id: t.b.id, x: t.x, y: t.y })) }), setQuery, matching, count: items.filter((b) => b.layer === "saved").length, sources: src?.items.length ?? 0, total: data.count, items, byTech, under, detail };
 }

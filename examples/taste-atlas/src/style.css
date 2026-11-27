@@ -253,6 +253,14 @@ body.project-focus #atlas { cursor: default; }
 body.lens .node.execution { opacity: .12; }
 body.lens .node.technique, body.lens .node.domain { opacity: .55; }
 body.lens .node.on { opacity: 1; }
+body.reference-project #atlas > g, body.reference-project #work-canvas, body.reference-project #card, body.reference-project .legend, body.reference-project .ctxpane, body.reference-project .ctxchip { visibility: hidden; }
+.reference-shelf .wid { display: none; }
+@media (max-width:700px) {
+  .reference-shelf .tog { width:44px; height:44px; }
+  .reference-shelf header { padding-block:6px; }
+  .shelf.reference-shelf.open { height: 58dvh; }
+  body.reference-project .layers > :not(.projpick) { display:none; }
+}
 body.lens .shelf .chips, body.lens .shelf footer { display: none; } /* the footer is the labeller's method note: not the project's */
 /* Desktop only: on a phone the lens shelf is the full-width bottom sheet. Unscoped, this width beat the phone sheet's
    width:auto and squeezed the project panel into a 44vw (172 px) column with one word per line. */

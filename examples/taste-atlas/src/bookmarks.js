@@ -240,7 +240,7 @@ export async function mountBookmarks(A, { go, fly }) {
     }
     const moving = tiles.filter((t) => t.fx !== t.tx || t.fy !== t.ty);
     if (c?.clusters?.length) {
-      const columns = innerWidth <= 700 ? 2 : 4, pitch = T + 8, w = pitch * 4 + 32, h = pitch * 3 + 44;
+      const columns = innerWidth <= 700 ? 3 : 4, pitch = T + 8, w = pitch * 4 + 32, h = pitch * 3 + 44;
       c.clusters.forEach(({label, refs}, i) => {
         const x = R0 + 480 + i % columns * w, y = Math.floor(i / columns) * h;
         refs.forEach((b, j) => tiles.push({b, id:label, x:x + j % 4 * pitch, y:y + Math.floor(j / 4) * pitch, reference:true, label:j === 0 ? label : null, color:'#888', full:null}));
@@ -293,7 +293,7 @@ export async function mountBookmarks(A, { go, fly }) {
       ctx.globalAlpha = on ? 1 : custom?.ids ? 0.2 : 0.06;
       if (on && px >= 3 && t.x > vx0 + T && t.x < vx1 - T && t.y > vy0 + T && t.y < vy1 - T) seen.push(t);
       const x = t.x - T / 2, y = t.y - T / 2, sp = spriteAt.get(t.b.id), h = hires[t.b.id];
-      if (on && t.b.thumb && (dp > (sprite2 ? 170 : 72) || (!sp && px >= 6)) && !t.full && budget-- > 0) { t.full = "loading"; bitmap("./data/" + t.b.thumb).then((im) => { t.full = im; useThumb(t); dirty++; }, (e) => { t.full = "error"; console.error("thumb:", e.message); }); }
+      if (on && t.b.thumb && (dp > (sprite2 ? 170 : 72) || (!sp && px >= (t.reference ? 3 : 6))) && !t.full && budget-- > 0) { t.full = "loading"; bitmap("./data/" + t.b.thumb).then((im) => { t.full = im; useThumb(t); dirty++; }, (e) => { t.full = "error"; console.error("thumb:", e.message); }); }
       const want = on && dp > 500 && h && stillFor(h, dp);
       if (want && t.big !== "loading" && t.big !== "error" && (t.bigW ?? 0) < want[1] && bigBudget-- > 0) {
         const prev = t.big; t.big = "loading";

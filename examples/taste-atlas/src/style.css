@@ -253,7 +253,7 @@ body.project-focus #atlas { cursor: default; }
 body.lens .node.execution { opacity: .12; }
 body.lens .node.technique, body.lens .node.domain { opacity: .55; }
 body.lens .node.on { opacity: 1; }
-body.reference-project .node, body.reference-project #card, body.reference-project .legend, body.reference-project .ctxpane, body.reference-project .ctxchip { visibility: hidden; }
+body.reference-project #atlas > g, body.reference-project #work-canvas, body.reference-project #card, body.reference-project .legend, body.reference-project .ctxpane, body.reference-project .ctxchip { visibility: hidden; }
 .reference-shelf .wid { display: none; }
 @media (max-width:700px) {
   .reference-shelf .tog { width:44px; height:44px; }

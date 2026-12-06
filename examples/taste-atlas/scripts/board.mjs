@@ -248,6 +248,16 @@ function serve() {
     res.writeHead(200, { "content-type": types[extname(f)] ?? "application/octet-stream", "cache-control": "no-store", ...extra }).end(readFileSync(f));
   };
   const inside = (root, p) => { const f = resolve(root, "." + decodeURIComponent(p)); return f.startsWith(resolve(root) + "/") || f === resolve(root) ? f : null; };
+  // Resolve radial-atlas engine files cleanly: bundled ./engine/, npm-installed node_modules/atlas-engine,
+  // $ATLAS_ENGINE_DIR override, or local sibling radial-atlas checkout during development.
+  const engineRoot = [
+    join(app, "engine"),
+    join(app, "node_modules/atlas-engine"),
+    process.env.ATLAS_ENGINE_DIR || "",
+    resolve(app, "../../../../radial-atlas"),
+    "/Volumes/sandbox/repos/radial-atlas",
+    "/Users/kvn/workspace/repos/radial-atlas",
+  ].find((d) => d && existsSync(join(d, "src/app/app.js")));
   createServer((req, res) => {
     const u = new URL(req.url, LOCAL), m = u.pathname.match(/^\/s\/([a-z0-9-]{4,40})(\/.*)?$/);
     // One app: atlas (/), library (/library) and boards (/boards, /s/<id>/) share this origin, nav and theme.
@@ -274,11 +284,18 @@ function serve() {
       }); return;
     }
     if (u.pathname === "/atlas" || u.pathname === "/atlas/" || u.pathname === "/atlas/index.html") { res.writeHead(301, { location: "/" + u.search }).end(); return; }
+    // /engine/* serves the radial-atlas engine modules and stylesheet cleanly (local clone, node_modules, or bundled ./engine).
+    if (u.pathname.startsWith("/engine/")) {
+      if (!engineRoot) return res.writeHead(503, { "content-type": "text/plain" }).end("radial-atlas engine not found. Run npm install or set ATLAS_ENGINE_DIR.");
+      const f = inside(engineRoot, u.pathname.slice(7));
+      return f ? file(res, f) : res.writeHead(403).end();
+    }
     // /data/* is $ATLAS_DATA (default <app>/data), so a data dir outside the checkout renders too.
     const staticFile = (p) => (p.startsWith("/data/") ? inside(DATA, p.slice(5)) : inside(app, p));
     if (u.pathname.startsWith("/atlas/")) { const f = staticFile(u.pathname.slice(6)); return f ? file(res, f) : res.writeHead(403).end(); }
     // Optional data layers a fresh install has not imported yet answer null (the app treats null as absent), not 404.
-    if (/^\/data\/[a-z]+\.atlas\.json$/.test(u.pathname) && !existsSync(join(DATA, u.pathname.slice(5)))) { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end("null"); return; }
+    if (/^\/data\/[a-z0-9._-]+\.json$/.test(u.pathname) && !existsSync(join(DATA, u.pathname.slice(5)))) { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end("null"); return; }
+    if (u.pathname === "/share.json" && !existsSync(join(app, "share.json"))) { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end("null"); return; }
     if (!m) { const f = staticFile(u.pathname); return f && !u.pathname.startsWith("/s/") ? file(res, f) : res.writeHead(404).end("not found"); }
     const d = join(HOME, m[1]), sub = m[2] ?? "/";
     if (!existsSync(join(d, "board.json"))) { res.writeHead(404, { "content-type": "text/plain" }).end(`No board ${m[1]}. Start one: board.mjs start`); return; }

@@ -1,0 +1,137 @@
+/* Taste Atlas visual studio layer on top of radial-atlas (engine/src/ui/style.css).
+   Editorial obsidian dark + Iris archival warm paper light, gold #d7b986 accent rim. */
+
+:root {
+  --gold: #d7b986;
+  --gold-dim: rgba(215, 185, 134, .34);
+  --gold-bg: rgba(215, 185, 134, .11);
+}
+html[data-theme="light"] {
+  --gold: #8c6420;
+  --gold-dim: rgba(140, 100, 32, .32);
+  --gold-bg: rgba(140, 100, 32, .08);
+}
+
+/* Inspect Card: Hero Specimen Preview */
+.ta-hero { position: relative; margin: 8px 0 12px; border-radius: 14px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--c) 35%, var(--line2)); background: var(--bg); cursor: zoom-in;
+  transition: transform .28s var(--spring), border-color .2s, box-shadow .2s; }
+.ta-hero:hover { border-color: var(--c); box-shadow: 0 10px 28px rgba(0, 0, 0, .28); }
+.ta-hero:active { transform: scale(.985); }
+.ta-art { display: grid; place-items: center; aspect-ratio: 16 / 11; width: 100%; overflow: hidden; background: var(--bg); }
+.ta-art svg, .ta-art img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ta-hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 10px; background: color-mix(in srgb, var(--panel) 92%, transparent); border-top: 1px solid var(--line); }
+.ta-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tc, var(--c)) 45%, var(--line2)); background: color-mix(in srgb, var(--tc, var(--c)) 12%, transparent);
+  font: 600 10.5px "IBM Plex Mono", monospace; color: var(--ink); }
+.ta-pill svg { color: var(--tc, var(--c)); }
+.ta-pill.live { border-color: rgba(79, 214, 154, .55); background: rgba(79, 214, 154, .14); color: #4fd69a; }
+html[data-theme="light"] .ta-pill.live { color: #166e48; border-color: rgba(22, 110, 72, .45); }
+.ta-zoom { margin-left: auto; font: 600 10.5px "IBM Plex Mono", monospace; color: var(--mute); }
+
+/* Editorial Mechanism + Recipe blocks */
+.ta-body { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.ta-note { padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .03); border: 1px solid var(--line); }
+html[data-theme="light"] .ta-note { background: rgba(27, 26, 23, .03); }
+.ta-note.recipe { border-left: 2.5px solid var(--gold); background: var(--gold-bg); }
+.ta-k { font: 600 9.5px "IBM Plex Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); margin-bottom: 4px; }
+.ta-note.recipe .ta-k { color: var(--gold); }
+.ta-note p { margin: 0; font: 13.5px/1.48 "Instrument Sans", sans-serif; color: var(--ink); }
+
+/* Cross-cutting secondary mechanisms */
+.ta-sec h4 { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 7px; font: 12px "Archivo Black", sans-serif; letter-spacing: .03em; text-transform: uppercase; color: var(--c); }
+.ta-sec h4 small { font: 10px "IBM Plex Mono", monospace; text-transform: none; letter-spacing: 0; color: var(--mute); }
+.ta-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ta-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tc, var(--c)) 45%, var(--line2));
+  background: color-mix(in srgb, var(--tc, var(--c)) 10%, var(--panel)); color: var(--ink); font: 600 12px "Instrument Sans", sans-serif; transition: transform .22s var(--spring), border-color .2s; }
+.ta-chip:hover { border-color: var(--tc, var(--c)); }
+.ta-chip:active { transform: scale(.95); }
+.ta-chip svg { color: var(--tc, var(--c)); flex: none; }
+.ta-chip small { font: 10px "IBM Plex Mono", monospace; color: var(--mute); }
+
+/* Brief copy buttons */
+.ta-brief-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 2px; }
+.ta-brief-btn { min-height: 36px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .04); color: var(--ink);
+  font: 600 12.5px "Instrument Sans", sans-serif; transition: transform .24s var(--spring), background .2s, border-color .2s; }
+html[data-theme="light"] .ta-brief-btn { background: rgba(27, 26, 23, .04); }
+.ta-brief-btn:hover { border-color: var(--gold); background: var(--gold-bg); }
+.ta-brief-btn:active { transform: scale(.96); }
+.ta-brief-btn.primary { background: var(--gold); border-color: var(--gold); color: #0d1112; }
+html[data-theme="light"] .ta-brief-btn.primary { color: #fbfaf7; }
+
+/* Recorded examples strip (when private bookmarks are loaded) */
+.ta-refs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.ta-ref { flex: none; width: 146px; display: flex; flex-direction: column; border-radius: 11px; overflow: hidden; border: 1px solid var(--line); background: var(--panel); text-decoration: none; color: var(--ink); }
+.ta-ref img { width: 100%; height: 84px; object-fit: cover; display: block; background: var(--bg); }
+.ta-ref-ph { width: 100%; height: 84px; display: grid; place-items: center; background: var(--bg); font: 700 18px "IBM Plex Mono", monospace; color: var(--mute); }
+.ta-ref span { padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ta-ref b { font: 600 12px/1.2 "Instrument Sans", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ta-ref small { font: 10px/1.25 "IBM Plex Mono", monospace; color: var(--mute); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Project lens banner in Library */
+.ta-proj-banner { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; background: var(--gold-bg); border: 1px solid var(--gold-dim); }
+.ta-proj-banner b { font: italic 19px/1.1 "Instrument Serif", serif; color: var(--ink); }
+.ta-proj-banner small { font: 11.5px/1.4 "IBM Plex Mono", monospace; color: var(--mute); }
+
+/* Iris Reverse Dissection Studio */
+.dx-empty { padding: 16px 6px 10px; display: flex; flex-direction: column; gap: 12px; }
+.dx-eyebrow { font: 600 10px "IBM Plex Mono", monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
+.dx-empty h3, .dx-head h3 { margin: 2px 0 0; font: italic 26px/1.08 "Instrument Serif", serif; color: var(--ink); }
+.dx-empty p { margin: 0; font: 13.5px/1.5 "Instrument Sans", sans-serif; color: var(--mute); }
+.dx-cta { align-self: flex-start; min-height: 38px; padding: 0 14px; border-radius: 11px; background: var(--gold); color: #0d1112; font: 700 13px "Instrument Sans", sans-serif; transition: transform .25s var(--spring); }
+html[data-theme="light"] .dx-cta { color: #fbfaf7; }
+.dx-cta:active { transform: scale(.96); }
+.dx-presets { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.dx-preset { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .03); text-align: left;
+  transition: transform .22s var(--spring), border-color .2s, background .2s; }
+html[data-theme="light"] .dx-preset { background: rgba(27, 26, 23, .03); }
+.dx-preset:hover { border-color: var(--gold); background: var(--gold-bg); }
+.dx-preset:active { transform: scale(.98); }
+.dx-preset b { font: 600 13.5px "Instrument Sans", sans-serif; color: var(--ink); }
+.dx-preset small { font: 11px "IBM Plex Mono", monospace; color: var(--gold); flex: none; }
+
+.dx-studio { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
+.dx-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 0 2px; }
+.dx-clear { min-height: 30px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--line2); font: 600 11px "IBM Plex Mono", monospace; color: var(--mute); }
+.dx-clear:hover { color: var(--ink); border-color: var(--ink); }
+
+.dx-strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
+.dx-card { position: relative; flex: none; width: 116px; border-radius: 12px; overflow: hidden; border: 1.5px solid var(--gold-dim); background: var(--panel); }
+.dx-card-go { display: flex; flex-direction: column; width: 100%; text-align: left; }
+.dx-num { position: absolute; top: 5px; left: 5px; z-index: 2; width: 20px; height: 20px; border-radius: 999px; display: grid; place-items: center; background: var(--gold); color: #0d1112; font: 700 10.5px "IBM Plex Mono", monospace; }
+html[data-theme="light"] .dx-num { color: #fbfaf7; }
+.dx-rm { position: absolute; top: 5px; right: 5px; z-index: 2; width: 20px; height: 20px; border-radius: 999px; display: grid; place-items: center; background: rgba(13, 17, 18, .78); color: #ece8df; font-size: 13px; }
+.dx-thumb { display: block; aspect-ratio: 4 / 3; width: 100%; overflow: hidden; background: var(--bg); }
+.dx-thumb svg, .dx-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dx-lbl { display: flex; flex-direction: column; padding: 6px 7px; min-width: 0; }
+.dx-lbl b { font: italic 13.5px/1.15 "Instrument Serif", serif; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dx-lbl small { font: 9.5px "IBM Plex Mono", monospace; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.dx-summary { padding: 11px 13px; border-radius: 14px; background: var(--gold-bg); border: 1px solid var(--gold-dim); }
+.dx-summary p { margin: 0; font: 13.5px/1.5 "Instrument Sans", sans-serif; color: var(--ink); }
+
+.dx-bars { display: grid; gap: 6px; padding: 10px 12px; border-radius: 13px; border: 1px solid var(--line); background: rgba(255, 255, 255, .025); }
+html[data-theme="light"] .dx-bars { background: rgba(27, 26, 23, .025); }
+.dx-bar { display: grid; grid-template-columns: 72px 1fr 28px; gap: 8px; align-items: center; }
+.dx-bar span { font: 10.5px "IBM Plex Mono", monospace; color: var(--mute); text-transform: uppercase; letter-spacing: .06em; }
+.dx-bar i { display: block; height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; }
+.dx-bar i b { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--acc), var(--gold)); }
+.dx-bar code { font: 10.5px "IBM Plex Mono", monospace; color: var(--ink); text-align: right; }
+
+.dx-sec h4 { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 6px; font: 12px "Archivo Black", sans-serif; letter-spacing: .03em; text-transform: uppercase; color: var(--gold); }
+.dx-sec h4 small { font: 10px "IBM Plex Mono", monospace; text-transform: none; letter-spacing: 0; color: var(--mute); }
+.dx-techs { display: grid; gap: 6px; }
+.dx-tech { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; width: 100%; padding: 8px 10px; border-radius: 12px; text-align: left; border: 1px solid var(--line); background: var(--panel);
+  transition: transform .22s var(--spring), border-color .2s; }
+.dx-tech:active { transform: scale(.98); }
+.dx-tech.shared { border-color: var(--gold-dim); background: var(--gold-bg); }
+.dx-tic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: color-mix(in srgb, var(--tc, var(--gold)) 15%, var(--bg)); color: var(--tc, var(--gold)); }
+.dx-tt { min-width: 0; display: flex; flex-direction: column; }
+.dx-tt b { font: 600 13.5px/1.2 "Instrument Sans", sans-serif; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dx-tt small { font: 10px "IBM Plex Mono", monospace; color: var(--mute); }
+.dx-cnt { font: 600 11px "IBM Plex Mono", monospace; padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, .07); color: var(--ink); }
+.dx-tech.shared .dx-cnt { background: var(--gold); color: #0d1112; }
+html[data-theme="light"] .dx-tech.shared .dx-cnt { color: #fbfaf7; }
+.dx-export { display: grid; grid-template-columns: 1.5fr 1fr; gap: 8px; margin-top: 2px; }
+
+/* Lightbox artwork stage */
+.ta-lbx-art { display: grid; place-items: center; height: min(74vh, 720px); max-width: 90vw; aspect-ratio: 4 / 5; }
+.ta-lbx-art svg, .ta-lbx-art img { width: 100%; height: 100%; object-fit: contain; border-radius: 16px; background: transparent; }

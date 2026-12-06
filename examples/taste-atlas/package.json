@@ -1,0 +1,13 @@
+{
+  "name": "taste-atlas",
+  "private": true,
+  "type": "module",
+  "description": "Visual taxonomy and reverse-dissection studio powered by radial-atlas",
+  "scripts": {
+    "serve": "node scripts/board.mjs serve",
+    "test": "node --test scripts/*.test.mjs"
+  },
+  "dependencies": {
+    "atlas-engine": "github:kvnloo/radial-atlas#main"
+  }
+}

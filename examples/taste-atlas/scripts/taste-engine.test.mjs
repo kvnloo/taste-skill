@@ -9,7 +9,7 @@ import {
   computeCrossLinks, dissectSharedNodeIds, dissectAnalysis,
 } from "../src/taste-data.js";
 import { createTasteAdapter } from "../src/taste-adapter.js";
-import { THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, researchMatrix } from "../src/first-principles.js";
+import { THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, TACTILE_MECHANISMS, researchMatrix, tactileContract } from "../src/first-principles.js";
 import { decomposeTopic, compileSurfaceBrief, auditShell } from "./research-engine.mjs";
 
 test("icons.js provides bespoke geometric schematic icons for every operation, domain, and technique", () => {
@@ -164,4 +164,9 @@ test("first-principles research engine maps all techniques, compiles stack-targe
   assert.match(sb.markdown, /Window Glass/);
   assert.equal(auditShell({ topControls: 5, railControls: 11, thumbReachablePct: 55, hiddenPowerControls: 1 }).pass, false);
   assert.equal(auditShell({ topControls: 1, railControls: 4, thumbReachablePct: 92, hiddenPowerControls: 8 }).pass, true);
+  assert.equal(TACTILE_MECHANISMS.length, 6);
+  const tc = tactileContract("elements");
+  assert.equal(tc.kind, "taste-atlas.tactile-contract.v1");
+  assert.match(tc.surfaceDirective, /S25HapticEngine/);
+  assert.match(tc.hardwareProfile.s25Ultra, /COMPOSE_EFFECTS/);
 });

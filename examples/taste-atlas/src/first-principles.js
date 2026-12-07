@@ -188,6 +188,80 @@ export function surfaceRecipe(techId, surfaceId) {
   return map[surfaceId] ?? "";
 }
 
+// Tactile, LRA Physics, and Multisensory Attention-Loop Mechanisms (empirically grounded on S25 Ultra SM-S938U + Core Haptics).
+export const TACTILE_MECHANISMS = [
+  {
+    id: "mechanoreceptor-split",
+    name: "Meissner vs Pacinian Channel Split",
+    biology: "Meissner RA1 (10-50 Hz superficial slip/texture) vs Pacinian RA2 (100-300 Hz deep transient impact)",
+    hardware: "S25 Ultra PRIMITIVE_LOW_TICK / SEGMENT_FREQUENT_TICK for continuous scrub & loupe glide; PRIMITIVE_CLICK + PRIMITIVE_THUD for state lock & commit.",
+    attentionEffect: "Separates background spatial navigation from conscious commitment so fingers read hierarchy without looking.",
+    events: ["micro", "detent", "press", "keep"],
+  },
+  {
+    id: "temporal-binding",
+    name: "Audio-Tactile Temporal Binding (<25 ms)",
+    biology: "Multisensory integration fuses visual spring + damped LRA click + ultra-quiet (<8 ms, -26 dB) acoustic click into perceived physical weight (pseudo-haptics).",
+    hardware: "Samsung ACH / HapticGenerator on Android; Core Haptics + subtle audio on iOS; zero-asset Web Audio micro-foley on desktop & web browsers.",
+    attentionEffect: "Turns flat glass into perceived anodized metal / wooden mechanical detents, lowering error rates and tightening closed-loop confirmation.",
+    events: ["detent", "drillIn", "drillOut", "land"],
+  },
+  {
+    id: "anticipation-release",
+    name: "Anticipation → Threshold → Asymmetric Mirror",
+    biology: "Dopaminergic prediction-error closure: rising sensory tension (arming 110-420 ms) followed by crisp threshold lock (press/keep) vs falling mirror on undo (release).",
+    hardware: "S25 PRIMITIVE_QUICK_RISE -> PRIMITIVE_CLICK+THUD on commit; PRIMITIVE_QUICK_FALL -> LOW_TICK on release; pressRing visual swell locked to beat.",
+    attentionEffect: "Makes press-and-hold gestures (M2 loupe, M7 silk wave, liquid-glass sort) self-teaching and deeply rewarding without tutorials.",
+    events: ["arm", "press", "wave", "keep", "release"],
+  },
+  {
+    id: "habituation-budget",
+    name: "Habituation-Safe Priority & Refractory Budgeting",
+    biology: "Rapid-adapting receptors desensitize under continuous buzzing; alert-then-rest preserves tactile salience.",
+    hardware: "Strict rank preemption (keep/error > press > release > touch/micro) + velocity-scaled refractory gaps (26-180 ms) + silent empty space between borders.",
+    attentionEffect: "Prevents cheap 'buzzy' fatigue; reserves strong transients for meaningful state crossings so every pulse still commands attention.",
+    events: ["boundary", "error", "micro"],
+  },
+  {
+    id: "velocity-knurling",
+    name: "Velocity-Proportional Magnetic Detents",
+    biology: "Motor-efference copy expects physical gears to sound/feel higher and tighter as sweep speed rises and to settle into magnetic valleys at landmarks.",
+    hardware: "Sticky slider notches (0/25/50/75/100%), zoom LOD tiers, and scrub bar 5%/bar marks modulating scale, pitch, and timing with pointer velocity.",
+    attentionEffect: "Eliminates fine-motor overshoot on touchscreens while creating Apple Watch Crown / One UI Camera Dial tactile fluency.",
+    events: ["micro", "detent", "boundary"],
+  },
+  {
+    id: "audio-coupled-resonance",
+    name: "Audio-Coupled Music & Voice Resonance",
+    biology: "Cross-modal entrainment locks visual tufts, press-ring pulses, and LRA pulses onto the music's beat/bar grid.",
+    hardware: "Android HapticGenerator(audioSessionId) on S25 Ultra + measured beat/bar onset grid (beat=LOW_TICK, bar=THUD), auto-ducking UI micro-foley during playback.",
+    attentionEffect: "Creates an unmistakable 'living instrument' presence across Sound Atlas, z0live voice orbs, and spatial reviews.",
+    events: ["beat", "bar", "land"],
+  },
+];
+
+export function tactileContract(surfaceId = null) {
+  const surf = surfaceId ? surfaceById[surfaceId] : null;
+  const surfaceHints = {
+    ripple: "Bind S-Pen hover/contact & canvas zoom tiers to micro/detent/boundary; use arm -> press on radial/node hold; never fire haptics during passive peer updates.",
+    elements: "Mount S25HapticEngine via AtlasHapticsWebBridge (AndroidHaptics); route swipeDetents (64/176dp) to detent -> keep and edge rubber-band to boundary; auto-duck micro-foley during voice.",
+    z0live: "Attach MusicHapticCoupler (HapticGenerator) on voice/music sessions; map fast-lane arrival to land and barge-in stop to release; zero idle vibration while listening.",
+    glide: "Enable Web Audio micro-foley (soundFeel: true) on desktop Tern panes for tactile command-palette drillIn/drillOut, sticky slider detents, and approval commit locks.",
+    "hermes-meetings": "Use soft boundary/drillIn cues for owner-only actions (mute/approve/pin); strictly zero vibration for passive peer transcript updates to prevent attention hijack.",
+  };
+  return {
+    kind: "taste-atlas.tactile-contract.v1",
+    surface: surf ? { id: surf.id, name: surf.name, repo: surf.repo } : null,
+    surfaceDirective: surf ? surfaceHints[surf.id] : "Pair every visual spring with a rank-ordered tactile intent, enforce habituation refractory gaps, and bridge native S25 LRA / Core Haptics.",
+    hardwareProfile: {
+      s25Ultra: "SM-S938U (Android 17 / One UI 9.0): COMPOSE_EFFECTS 8 primitives (CLICK/TICK/LOW_TICK/THUD/SPIN/QUICK_RISE/SLOW_RISE/QUICK_FALL, max 10, float scale) + API 34+ HapticFeedbackConstants (21-27, 16, 17 -> One UI SemHaptic LUTs) + HapticGenerator ACH; mMaxEnvelopeEffectSize = 0.",
+      ios: "Core Haptics CHHapticEngine (intensity + sharpness transient/continuous events) with UISelectionFeedbackGenerator fallback; Safari web uses iOS 18 checkbox-switch + micro-foley.",
+      web: "Rhythmic navigator.vibrate (>=1.6x spacing) + priority preemption + optional <8ms Web Audio micro-foley auto-ducked during media playback.",
+    },
+    mechanisms: TACTILE_MECHANISMS,
+  };
+}
+
 // Compute coverage & blind-spot diagnostics for the Research Engine and Taste Atlas audit.
 export function researchMatrix(techniques) {
   const byTheory = new Map(THEORY_SCHOOLS.map((s) => [s.id, []]));
@@ -206,5 +280,6 @@ export function researchMatrix(techniques) {
     aiRoles: AI_ROLES.map((r) => ({ ...r, count: byRole.get(r.id).length, techniques: byRole.get(r.id) })),
     surfaces: STACK_SURFACES.map((s) => ({ ...s, count: bySurface.get(s.id).length, techniques: bySurface.get(s.id) })),
     shifts: AI_PARADIGM_SHIFTS,
+    tactile: TACTILE_MECHANISMS,
   };
 }

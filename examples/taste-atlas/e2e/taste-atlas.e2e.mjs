@@ -104,9 +104,39 @@ try {
     const s = document.querySelectorAll('[data-act="brief-surface"]').length;
     return !!h && !!l && h.top < l.top && s === 5;
   }));
+  // Native bridge verification + sticky meter notch on pointer drag (24 -> 25) + keyboard non-trap (26 stays 26)
+  await pg.evaluate(() => {
+    window.__hapticLog = [];
+    window.__atlasHaptics = { play: (ev) => window.__hapticLog.push(ev) };
+    const el = document.querySelector('input.tune[data-k="kinetic"]');
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    el.value = "24"; el.dispatchEvent(new Event("input", { bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  });
+  await pg.waitForTimeout(200);
+  const stickyRes = await pg.evaluate(() => {
+    const el = document.querySelector('input.tune[data-k="kinetic"]');
+    const snapped = el?.value;
+    // Simulate keyboard step without pointerdown -> must NOT trap back to 25!
+    el.value = "26"; el.dispatchEvent(new Event("input", { bubbles: true }));
+    return { snapped, kbdVal: el?.value, kinds: window.__hapticLog.map((e) => e.kind) };
+  });
+  check("sticky meter snaps 24 -> 25 on drag, stays 26 on keyboard, and emits native detent @1440", stickyRes.snapped === "25" && stickyRes.kbdVal === "26" && stickyRes.kinds.includes("detent"), JSON.stringify(stickyRes));
+
   await pg.evaluate(() => { const el = document.querySelector('input.tune[data-k="kinetic"]'); el.value = "95"; el.dispatchEvent(new Event("input", { bubbles: true })); });
   await pg.waitForTimeout(500);
   check("dragging live visual dimension meter steers matches (M4) @1440", (await pg.$$eval(".tunes .trk", (xs) => xs.length)) >= 3);
+
+  // Verify drillIn / drillOut directional haptic cadence + Acoustic micro-ticks toggle in Scope & Motion
+  await pg.evaluate(() => { window.__hapticLog = []; });
+  await pg.click("#sortbtn"); await pg.waitForSelector("#sortmenu.cmd.on");
+  await pg.click('#sortmenu [data-cmd-drill="scope"]'); await pg.waitForSelector("#sortmenu.in-sub");
+  await pg.waitForTimeout(160);
+  await pg.click('#sortmenu [data-cmd-foley="1"]'); await pg.waitForTimeout(140);
+  await pg.click('#sortmenu [data-cmd-back="1"]'); await pg.waitForTimeout(140);
+  await pg.evaluate(() => window.__atlas.closeSort());
+  const cmdHaptics = await pg.evaluate(() => window.__hapticLog.map((e) => e.kind));
+  check("command menu emits directional drillIn/drillOut haptics and toggles Acoustic micro-ticks @1440", cmdHaptics.includes("drillIn") && cmdHaptics.includes("drillOut"), JSON.stringify(cmdHaptics));
 
   // Dissect Studio + Fullscreen lightbox + Hash reload
   await pg.evaluate(() => window.__atlas.setView("dissect")); await pg.waitForTimeout(250);

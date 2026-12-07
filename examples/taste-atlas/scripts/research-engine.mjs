@@ -6,6 +6,7 @@
 //   node scripts/research-engine.mjs matrix [--json]
 //   node scripts/research-engine.mjs query "<topic>" [--surface ripple|elements|z0live|glide|hermes-meetings] [--live] [--json]
 //   node scripts/research-engine.mjs brief <tech-id...> [--surface ripple|elements|z0live|glide|hermes-meetings] [--json]
+//   node scripts/research-engine.mjs tactile [--surface ripple|elements|z0live|glide|hermes-meetings] [--json]
 //   node scripts/research-engine.mjs audit [--top-controls N] [--rail-controls N] [--thumb-reachable-pct N] [--json]
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -14,7 +15,7 @@ import { TECHNIQUES, OPERATIONS, DOMAINS, opById } from "../src/taxonomy.js";
 import { brief, briefMarkdown, suggest, techById } from "../src/brief.js";
 import {
   THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, TECHNIQUE_THEORY, AI_PARADIGM_SHIFTS,
-  theoryById, aiRoleById, surfaceById, surfaceRecipe, researchMatrix,
+  TACTILE_MECHANISMS, theoryById, aiRoleById, surfaceById, surfaceRecipe, researchMatrix, tactileContract,
 } from "../src/first-principles.js";
 
 const MCP = process.env.TASTE_SEARCH_MCP ?? "https://mcp.exa.ai/mcp";
@@ -213,6 +214,24 @@ if (isMain) {
     const ids = pos.length ? pos : (surface && surfaceById[surface]?.techs.slice(0, 4)) || ["shared-grid", "ease-settle", "color-isolation"];
     const out = compileSurfaceBrief(ids, surface);
     console.log(asJson ? JSON.stringify(out, null, 2) : out.markdown);
+  } else if (cmd === "tactile") {
+    const out = tactileContract(opt("--surface"));
+    if (asJson) console.log(JSON.stringify(out, null, 2));
+    else {
+      console.log(`# Multisensory Tactile & Haptic Architecture${out.surface ? ` · ${out.surface.name} (${out.surface.repo})` : ""}\n`);
+      console.log(`> ${out.surfaceDirective}\n`);
+      console.log("## Hardware Calibration");
+      console.log(`- **S25 Ultra (Android):** ${out.hardwareProfile.s25Ultra}`);
+      console.log(`- **iOS:** ${out.hardwareProfile.ios}`);
+      console.log(`- **Web / Desktop:** ${out.hardwareProfile.web}\n`);
+      console.log("## 6 Sensory & Attention Mechanisms");
+      for (const m of out.mechanisms) {
+        console.log(`- **${m.name}** (${m.events.join(", ")})`);
+        console.log(`  Biology: ${m.biology}`);
+        console.log(`  Hardware: ${m.hardware}`);
+        console.log(`  Attention loop: ${m.attentionEffect}`);
+      }
+    }
   } else if (cmd === "audit") {
     const res = auditShell({
       topControls: +(opt("--top-controls") ?? 2),
@@ -222,7 +241,7 @@ if (isMain) {
     });
     console.log(JSON.stringify(res, null, 2));
   } else {
-    console.error(`Unknown command: ${cmd}. Use matrix | query | brief | audit`);
+    console.error(`Unknown command: ${cmd}. Use matrix | query | brief | tactile | audit`);
     process.exit(2);
   }
 }

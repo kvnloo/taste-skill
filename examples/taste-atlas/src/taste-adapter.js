@@ -91,8 +91,8 @@ function toImportedItem(raw, idx) {
   };
 }
 
-export function createTasteAdapter({ onImageReady } = {}) {
-  const cache = createSpecimenCache({ onReady: onImageReady });
+export function createTasteAdapter({ onImageReady, thumbCacheFactory, namespaceSVGFn } = {}) {
+  const cache = createSpecimenCache({ onReady: onImageReady, thumbCacheFactory, namespaceSVGFn });
   let catalog = buildTasteCatalog();
   // Keep a mutable array reference for facets so radial-atlas sees both static and private layers seamlessly.
   const facets = [...catalog.facets];
@@ -434,7 +434,7 @@ export function createTasteAdapter({ onImageReady } = {}) {
     emptyTitle: "Tap a specimen",
     tapHint: "or hold map to magnify",
     idleHint: "Drag the map to wander · tap ATLAS to slice",
-    share: "sqrt",
+    layout: { share: "sqrt" },
     tabs: ["track", "similar", "library", "dissect", "portfolio"],
     views: { track: "Inspect", similar: "Related", library: "Library", dissect: "Dissect", portfolio: "Catalog" },
     picks: { label: "Saved", add: "♥ Save", on: "♥ Saved" },
@@ -455,7 +455,7 @@ export function createTasteAdapter({ onImageReady } = {}) {
     card,
     onAction,
     data: loadData,
-    import: {
+    importer: {
       cta: "+ Import visuals",
       title: "Import references or URLs",
       hint: "Paste URLs (one per line), JSON items, or Title | technique-id | note. Items join the map immediately on this device.",

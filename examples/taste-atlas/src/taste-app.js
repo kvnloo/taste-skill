@@ -1,13 +1,13 @@
 // Taste Atlas browser entry point powered by radial-atlas (atlas-engine).
 import { createAtlasApp } from "../engine/src/app/app.js";
+import { createThumbCache, namespaceSVG } from "../engine/src/ui/thumb-cache.js";
 import { createTasteAdapter } from "./taste-adapter.js";
 
 let atlasApi = null;
 const adapter = createTasteAdapter({
-  onImageReady: () => {
-    // Request a redraw on the active radial-atlas canvas as specimen SVGs/images finish decoding.
-    if (atlasApi?.A) atlasApi.A.setDim?.(atlasApi.A.dimSet ?? null);
-  },
+  thumbCacheFactory: createThumbCache,
+  namespaceSVGFn: namespaceSVG,
+  onImageReady: () => atlasApi?.A?.redraw?.(),
 });
 
 // Support /library opening directly in visual mosaic mode when no explicit list/grid hash is set.

@@ -8,6 +8,6 @@
     "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
-    "atlas-engine": "github:kvnloo/radial-atlas#main"
+    "atlas-engine": "github:kvnloo/radial-atlas#3e9ba239bfdef716ce18d69b102ce276102ee29b"
   }
 }

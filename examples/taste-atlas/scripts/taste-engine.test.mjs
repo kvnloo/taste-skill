@@ -145,7 +145,7 @@ test("createTasteAdapter satisfies the radial-atlas adapter contract, rendering,
   assert.match(dxFull, /RECONSTRUCTED STRATEGY/);
   assert.match(dxFull, /Copy Strategy Brief/);
 
-  const imported = AD.import.parse("https://example.com/poster\nWarm Clay | warm-neutrals | tactile paper");
+  const imported = AD.importer.parse("https://example.com/poster\nWarm Clay | warm-neutrals | tactile paper");
   assert.equal(imported.length, 2);
   assert.equal(imported[0].url, "https://example.com/poster");
   assert.equal(imported[1].techId, "warm-neutrals");

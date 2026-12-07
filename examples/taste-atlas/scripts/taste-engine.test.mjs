@@ -9,6 +9,8 @@ import {
   computeCrossLinks, dissectSharedNodeIds, dissectAnalysis,
 } from "../src/taste-data.js";
 import { createTasteAdapter } from "../src/taste-adapter.js";
+import { THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, researchMatrix } from "../src/first-principles.js";
+import { decomposeTopic, compileSurfaceBrief, auditShell } from "./research-engine.mjs";
 
 test("icons.js provides bespoke geometric schematic icons for every operation, domain, and technique", () => {
   const keys = [
@@ -40,12 +42,16 @@ test("buildTasteCatalog enriches all specimens with visual variables, 4D scores,
   const cat = buildTasteCatalog();
   const expectedSpecimens = TECHNIQUES.reduce((s, t) => s + t.executions.length, 0);
   assert.equal(cat.items.length, expectedSpecimens);
-  assert.equal(cat.projects.length, 3);
-  for (const p of cat.projects) assert.ok(p.itemIds.length > 0, `showcase project ${p.id} matches items`);
+  assert.equal(cat.projects.length, STACK_SURFACES.length);
+  for (const p of cat.projects) assert.ok(p.itemIds.length > 0, `surface lens ${p.id} matches items`);
   const domFacets = cat.facets.filter((f) => f.id.startsWith("d:"));
   const varFacets = cat.facets.filter((f) => f.id.startsWith("v:"));
+  const thFacets = cat.facets.filter((f) => f.id.startsWith("th:"));
+  const aiFacets = cat.facets.filter((f) => f.id.startsWith("ai:"));
   assert.equal(domFacets.length, DOMAIN_LIST.length);
   assert.equal(varFacets.length, VISUAL_VARIABLES.length);
+  assert.equal(thFacets.length, THEORY_SCHOOLS.length);
+  assert.equal(aiFacets.length, AI_ROLES.length);
   for (const f of cat.facets) {
     assert.equal(typeof f.test, "function");
     assert.ok(cat.items.some(f.test), `facet ${f.id} matches at least one item`);
@@ -116,7 +122,8 @@ test("createTasteAdapter satisfies the radial-atlas adapter contract, rendering,
   assert.equal(AD.levels.length, 4);
   assert.equal(AD.groups.length, 6);
   assert.equal(AD.lenses[0].id, "path");
-  assert.equal(AD.lenses.length, 7);
+  assert.equal(AD.lenses.length, 9);
+  assert.equal(AD.commandMenu, true);
   assert.deepEqual(AD.layouts, ["radial", "tree", "wall"]);
   assert.equal(AD.meters.length, 4);
   assert.equal(AD.scorers.length, 4);
@@ -142,4 +149,19 @@ test("createTasteAdapter satisfies the radial-atlas adapter contract, rendering,
   assert.equal(imported.length, 2);
   assert.equal(imported[0].url, "https://example.com/poster");
   assert.equal(imported[1].techId, "warm-neutrals");
+});
+
+test("first-principles research engine maps all techniques, compiles stack-targeted briefs, and audits shell ergonomics", () => {
+  const m = researchMatrix(TECHNIQUES);
+  assert.equal(m.schools.reduce((s, x) => s + x.count, 0), TECHNIQUES.length);
+  assert.equal(m.aiRoles.reduce((s, x) => s + x.count, 0), TECHNIQUES.length);
+  assert.equal(m.surfaces.length, 5);
+  const dec = decomposeTopic("spatial canvas direct steering color isolation", { surface: "ripple" });
+  assert.equal(dec.surface.id, "ripple");
+  assert.ok(dec.mechanisms.length >= 2 && dec.mechanisms[0].surfaceRecipe.includes("kvnloo/ripple"));
+  const sb = compileSurfaceBrief(["ease-settle", "tactile-surface"], "elements");
+  assert.match(sb.markdown, /Elements \(kvnloo\/elements\)/);
+  assert.match(sb.markdown, /Window Glass/);
+  assert.equal(auditShell({ topControls: 5, railControls: 11, thumbReachablePct: 55, hiddenPowerControls: 1 }).pass, false);
+  assert.equal(auditShell({ topControls: 1, railControls: 4, thumbReachablePct: 92, hiddenPowerControls: 8 }).pass, true);
 });

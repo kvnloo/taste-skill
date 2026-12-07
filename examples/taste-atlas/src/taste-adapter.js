@@ -10,6 +10,7 @@ import {
   VISUAL_VARIABLES, DOMAIN_LIST, TECH_META, ANIMATED_FAMILIES, LAYER_NAMES,
   buildTasteCatalog, computeCrossLinks, dissectSharedNodeIds, dissectAnalysis, varById, domainById,
 } from "./taste-data.js";
+import { THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, theoryById, aiRoleById, surfaceById, surfaceRecipe } from "./first-principles.js";
 import { drawNodeIcon, iconSVG, iconKeyForNode } from "./icons.js";
 import { specimenMarkup, createSpecimenCache } from "./specimen-cache.js";
 
@@ -107,7 +108,9 @@ export function createTasteAdapter({ onImageReady } = {}) {
   const lenses = [
     { id: "path", name: "Operations" },
     { id: "domain", name: "Domains", legend: "Cross-operation property", groups: DOMAIN_LIST, of: (t) => t.domain },
-    { id: "variable", name: "Variables", legend: "Visual design variable", groups: VISUAL_VARIABLES, of: (t) => t.variable },
+    { id: "variable", name: "Variables", legend: "Bertin visual variable", groups: VISUAL_VARIABLES, of: (t) => t.variable },
+    { id: "theory", name: "Theory", legend: "First-principles school", groups: THEORY_SCHOOLS, of: (t) => t.theory },
+    { id: "airole", name: "AI Role", legend: "AI-native paradigm role", groups: AI_ROLES, of: (t) => t.aiRole },
     { id: "contrast", name: "Contrast", legend: "Quiet → Stark", key: "contrast", bands: ["Quiet", "Balanced", "Bold", "Stark"], stops: RAMPS.contrast, color: true },
     { id: "density", name: "Density", legend: "Airy → Dense", key: "density", bands: ["Airy", "Open", "Structured", "Dense"], stops: RAMPS.density, color: true },
     { id: "warmth", name: "Warmth", legend: "Cool → Warm", key: "warmth", bands: ["Clinical", "Neutral", "Warm", "Tactile"], stops: RAMPS.warmth, color: true },
@@ -188,11 +191,15 @@ export function createTasteAdapter({ onImageReady } = {}) {
 
   function cardHero(t, { esc }) {
     const vObj = varById[t.variable];
+    const thObj = theoryById[t.theory];
+    const roleObj = aiRoleById[t.aiRole];
     return `
       <div class="ta-hero" data-lightbox="${esc(t.id)}" role="button" tabindex="0" aria-label="Open full screen visual">
         <div class="ta-art">${specimenMarkup(t, { hires: true, fit: "meet" })}</div>
         <div class="ta-hero-meta">
           <span class="ta-pill" style="--tc:${vObj?.night ?? "var(--c)"}">${iconSVG(t.techId, 13)} ${esc(vObj?.name ?? t.variable)}</span>
+          ${thObj ? `<span class="ta-pill" style="--tc:${thObj.night}">${esc(thObj.name)}</span>` : ""}
+          ${roleObj ? `<span class="ta-pill" style="--tc:${roleObj.night}">${esc(roleObj.name)}</span>` : ""}
           ${t.animated ? `<span class="ta-pill live">LIVE MOTION</span>` : ""}
           ${t.layer && t.layer !== "specimen" ? `<span class="ta-pill">${esc(LAYER_NAMES[t.layer] ?? t.layer)}</span>` : ""}
           <span class="ta-zoom">⤢ Expand</span>
@@ -217,6 +224,11 @@ export function createTasteAdapter({ onImageReady } = {}) {
       return `<button type="button" class="ta-chip" data-act="goto-tech" data-tech="${esc(aid)}" style="--tc:${aop?.night ?? "var(--c)"}">${iconSVG(aid, 14)}<span>${esc(at.name)}</span><small>${esc(aop?.name ?? "")}</small></button>`;
     }).filter(Boolean).join("");
 
+    const surfHTML = STACK_SURFACES.map((s) => {
+      const strong = (t.surfaces ?? []).includes(s.id);
+      return `<button type="button" class="ta-surf${strong ? " hit" : ""}" data-act="brief-surface" data-surface="${esc(s.id)}" style="--sc:${s.color}" title="Copy executable ${esc(s.name)} contract">${esc(s.name)}</button>`;
+    }).join("");
+
     const refsHTML = (t.refs ?? []).length
       ? `<div class="ta-sec"><h4>Recorded examples <small>${t.refsCount ?? t.refs.length}</small></h4><div class="ta-refs">${t.refs.slice(0, 6).map((r) => `
           <a class="ta-ref" href="${esc(r.url ?? "#")}" target="_blank" rel="noopener">
@@ -228,6 +240,7 @@ export function createTasteAdapter({ onImageReady } = {}) {
     return `
       <div class="cbody ta-body">
         ${alsoHTML ? `<div class="ta-sec"><h4>Cross-cutting mechanisms <small>co-occurring</small></h4><div class="ta-chips">${alsoHTML}</div></div>` : ""}
+        <div class="ta-sec"><h4>Ship contract <small>copy targeted brief</small></h4><div class="ta-surfs">${surfHTML}</div></div>
         <div class="ta-brief-row">
           <button type="button" class="ta-brief-btn" data-act="brief-site">Copy site brief</button>
           <button type="button" class="ta-brief-btn" data-act="brief-comp">Copy component brief</button>
@@ -289,6 +302,7 @@ export function createTasteAdapter({ onImageReady } = {}) {
         <div class="dx-bars">${bars}</div>
         ${res.sharedTechs.length ? `<div class="dx-sec"><h4>Shared mechanisms <small>${res.sharedTechs.length} converging</small></h4><div class="dx-techs">${res.sharedTechs.map((t) => techPill(t, true)).join("")}</div></div>` : ""}
         ${res.uniqueTechs.length ? `<div class="dx-sec"><h4>Distinct accents <small>${res.uniqueTechs.length}</small></h4><div class="dx-techs">${res.uniqueTechs.map((t) => techPill(t, false)).join("")}</div></div>` : ""}
+        <div class="dx-sec"><h4>Ship strategy to surface <small>one-tap contract</small></h4><div class="ta-surfs">${STACK_SURFACES.map((s) => `<button type="button" class="ta-surf hit" data-act="dx-surface" data-surface="${esc(s.id)}" style="--sc:${s.color}">${esc(s.name)}</button>`).join("")}</div></div>
         <div class="dx-export">
           <button type="button" class="ta-brief-btn primary" data-act="dx-copy-md">Copy Strategy Brief (MD)</button>
           <button type="button" class="ta-brief-btn" data-act="dx-copy-json">Copy JSON</button>
@@ -354,6 +368,34 @@ export function createTasteAdapter({ onImageReady } = {}) {
       window.__atlas?.setView?.("dissect");
       return true;
     }
+    if (act === "brief-surface" || act === "dx-surface") {
+      const sid = el?.dataset?.surface;
+      const surf = surfaceById[sid];
+      if (!surf) return true;
+      const ids = act === "dx-surface" && dxItems?.length
+        ? [...new Set(dxItems.flatMap((x) => [x.techId, ...(x.also ?? []).slice(0, 1)]))]
+        : item ? [item.techId, ...(item.also ?? []).slice(0, 2)] : [];
+      const b = brief(ids, { refsFor: (tid) => catalog.refsByTech.get(tid) ?? [], target: "site" });
+      const md = [
+        `# ${surf.name} (${surf.repo}) · Targeted Design Contract`,
+        "",
+        `> ${surf.role}`,
+        "",
+        "## Surface Constraints",
+        ...surf.constraints.map((c) => `- ${c}`),
+        "",
+        ...b.techniques.flatMap((t) => [
+          `## ${t.name} (${t.lineage.operation} → ${t.lineage.domain})`,
+          `- Why it works: ${t.mechanism}`,
+          `- Build it: ${t.ui}`,
+          `- **${surf.name} contract**: ${surfaceRecipe(t.id, surf.id)}`,
+          "",
+        ]),
+      ].join("\n");
+      await copy(md);
+      toast(`Copied ${surf.name} design contract`);
+      return true;
+    }
     if (act === "dx-copy-md" || act === "dx-copy-json") {
       const res = dissectAnalysis(dxItems, { refsFor: (tid) => catalog.refsByTech.get(tid) ?? [] });
       if (!res.count) return true;
@@ -380,6 +422,9 @@ export function createTasteAdapter({ onImageReady } = {}) {
     dissect,
     layouts: ["radial", "tree", "wall"],
     defaultLayout: "radial",
+    commandMenu: true,
+    menuPillLabel: "Atlas",
+    menuLabels: { lenses: "Deconstruct by", filter: "Filter & Theory", ship: "Ship to surface", scope: "Scope & Motion", shipToast: "Surface lens" },
     themes: true,
     defaultTheme: "dark",
     metroCard: true,
@@ -388,6 +433,7 @@ export function createTasteAdapter({ onImageReady } = {}) {
     fullscreenHint: false,
     emptyTitle: "Tap a specimen",
     tapHint: "or hold map to magnify",
+    idleHint: "Drag the map to wander · tap ATLAS to slice",
     share: "sqrt",
     tabs: ["track", "similar", "library", "dissect", "portfolio"],
     views: { track: "Inspect", similar: "Related", library: "Library", dissect: "Dissect", portfolio: "Catalog" },

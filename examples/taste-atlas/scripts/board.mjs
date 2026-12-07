@@ -251,12 +251,13 @@ function serve() {
   // Resolve radial-atlas engine files cleanly: bundled ./engine/, npm-installed node_modules/atlas-engine,
   // $ATLAS_ENGINE_DIR override, or local sibling radial-atlas checkout during development.
   const engineRoot = [
+    process.env.ATLAS_ENGINE_DIR || "",
     join(app, "engine"),
     join(app, "node_modules/atlas-engine"),
-    process.env.ATLAS_ENGINE_DIR || "",
+    resolve(app, "../../../radial-atlas"),
     resolve(app, "../../../../radial-atlas"),
+    join(homedir(), "workspace/repos/radial-atlas"),
     "/Volumes/sandbox/repos/radial-atlas",
-    "/Users/kvn/workspace/repos/radial-atlas",
   ].find((d) => d && existsSync(join(d, "src/app/app.js")));
   createServer((req, res) => {
     const u = new URL(req.url, LOCAL), m = u.pathname.match(/^\/s\/([a-z0-9-]{4,40})(\/.*)?$/);

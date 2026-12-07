@@ -47,7 +47,13 @@ html[data-theme="light"] .ta-note { background: rgba(27, 26, 23, .03); }
 .ta-chip svg { color: var(--tc, var(--c)); flex: none; }
 .ta-chip small { font: 10px "IBM Plex Mono", monospace; color: var(--mute); }
 
-/* Brief copy buttons */
+/* Brief copy buttons + target surface contract strip */
+.ta-surfs { display: flex; flex-wrap: wrap; gap: 6px; }
+.ta-surf { min-height: 30px; padding: 0 11px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--sc, var(--gold)) 42%, var(--line2)); background: color-mix(in srgb, var(--sc, var(--gold)) 8%, var(--panel)); color: var(--ink);
+  font: 600 11.5px "IBM Plex Mono", monospace; transition: transform .22s var(--spring), background .2s, border-color .2s; }
+.ta-surf.hit { border-color: color-mix(in srgb, var(--sc, var(--gold)) 72%, var(--line2)); background: color-mix(in srgb, var(--sc, var(--gold)) 16%, var(--panel)); }
+.ta-surf:hover { border-color: var(--sc, var(--gold)); }
+.ta-surf:active { transform: scale(.95); }
 .ta-brief-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 2px; }
 .ta-brief-btn { min-height: 36px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .04); color: var(--ink);
   font: 600 12.5px "Instrument Sans", sans-serif; transition: transform .24s var(--spring), background .2s, border-color .2s; }

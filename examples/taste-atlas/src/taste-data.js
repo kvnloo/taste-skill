@@ -3,6 +3,10 @@
 // Zero DOM / npm dependencies so Node tests run directly without bundling.
 import { OPERATIONS, DOMAINS, TECHNIQUES, opById } from "./taxonomy.js";
 import { brief, briefMarkdown, techById } from "./brief.js";
+import {
+  THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, TECHNIQUE_THEORY,
+  theoryById, aiRoleById, surfaceById, surfaceRecipe,
+} from "./first-principles.js";
 
 export const ANIMATED_FAMILIES = new Set(["ease", "stagger", "morph", "parallax", "ticker", "alive"]);
 
@@ -72,13 +76,16 @@ export const TECH_META = {
   "alive-canvas":          { variable: "motion",    m: { contrast: 66, density: 48, warmth: 64, kinetic: 94 }, also: ["isolation", "parallax-depth"] },
 };
 
-// Built-in public showcase project lenses so the Project selector is immediately useful even on a clean clone;
-// merges seamlessly with private work.atlas.json products when present.
-export const SHOWCASE_PROJECTS = [
-  { id: "editorial-monograph", name: "Editorial Monograph", desc: "Warm paper, italic display serif, quiet isolation, tactile grain", techs: ["editorial-serif", "warm-neutrals", "isolation", "scale-jump", "tactile-surface", "genre-quotation"] },
-  { id: "instrument-cockpit", name: "Instrument Cockpit", desc: "High-precision HUD telemetry, strict grid, rolling counters, signal color", techs: ["instrument-language", "shared-grid", "ticker", "color-isolation", "value-hierarchy", "common-region"] },
-  { id: "living-canvas", name: "Living Interactive App", desc: "Weighted physics, seamless state morphing, staggered reveals, alive background", techs: ["ease-settle", "morph", "stagger", "alive-canvas", "parallax-depth", "continuity"] },
-];
+// Target surfaces from Kevin's unified stack (Ripple, Elements, z0live, Glide, Hermes Meetings)
+// serve as first-class Project Lenses out of the box; merges seamlessly with private work.atlas.json products.
+export const SHOWCASE_PROJECTS = STACK_SURFACES.map((s) => ({
+  id: s.id,
+  name: s.name,
+  repo: s.repo,
+  desc: s.role,
+  color: s.color,
+  techs: s.techs,
+}));
 
 const clamp = (v, lo = 4, hi = 98) => Math.round(Math.max(lo, Math.min(hi, v)));
 
@@ -180,6 +187,9 @@ export function buildTasteCatalog({
     const domName = domains[t.domain]?.name ?? t.domain;
     const domRank = Math.max(0, domOrder.indexOf(t.domain));
     const meta = TECH_META[t.id] ?? { variable: "structure", m: { contrast: 55, density: 50, warmth: 50, kinetic: 20 }, also: [] };
+    const thMeta = TECHNIQUE_THEORY[t.id] ?? { theory: "gestalt", aiRole: "spatial-context", cognitiveLoad: "low", surfaces: ["ripple"] };
+    const thObj = theoryById[thMeta.theory] ?? THEORY_SCHOOLS[0];
+    const roleObj = aiRoleById[thMeta.aiRole] ?? AI_ROLES[0];
     const refs = refsByTech.get(t.id) ?? [];
 
     t.executions.forEach((ex, ei) => {
@@ -203,6 +213,12 @@ export function buildTasteCatalog({
         techName: t.name,
         variable: meta.variable,
         variableName: vObj.name,
+        theory: thMeta.theory,
+        theoryName: thObj.name,
+        aiRole: thMeta.aiRole,
+        aiRoleName: roleObj.name,
+        cognitiveLoad: thMeta.cognitiveLoad,
+        surfaces: thMeta.surfaces,
         family: ex.family ?? t.family,
         seed: ex.seed ?? ei + 1,
         animated: ANIMATED_FAMILIES.has(ex.family ?? t.family),
@@ -213,7 +229,7 @@ export function buildTasteCatalog({
         refsCount: refs.length,
         refs: refs.slice(0, 8),
         sort: ei,
-        text: `${ex.title} ${t.name} ${op.name} ${op.ask} ${domName} ${vObj.name} ${t.mech} ${t.ui} ${also.join(" ")}`,
+        text: `${ex.title} ${t.name} ${op.name} ${op.ask} ${domName} ${vObj.name} ${thObj.name} ${roleObj.name} ${thMeta.surfaces.join(" ")} ${t.mech} ${t.ui} ${also.join(" ")}`,
       });
     });
   }
@@ -230,6 +246,9 @@ export function buildTasteCatalog({
     const domName = domains[t.domain]?.name ?? t.domain;
     const domRank = Math.max(0, domOrder.indexOf(t.domain));
     const meta = TECH_META[t.id] ?? { variable: "structure", m: { contrast: 60, density: 55, warmth: 52, kinetic: 24 }, also: [] };
+    const thMeta = TECHNIQUE_THEORY[t.id] ?? { theory: "gestalt", aiRole: "spatial-context", cognitiveLoad: "low", surfaces: ["ripple"] };
+    const thObj = theoryById[thMeta.theory] ?? THEORY_SCHOOLS[0];
+    const roleObj = aiRoleById[thMeta.aiRole] ?? AI_ROLES[0];
     const vObj = varById[meta.variable] ?? VISUAL_VARIABLES[0];
     const also = [...new Set([...(b.also ?? []), ...(meta.also ?? [])])].filter((x) => tMap.has(x) && x !== t.id);
     const label = b.title || (b.author ? `@${b.author}` : t.name);
@@ -250,6 +269,12 @@ export function buildTasteCatalog({
       techName: t.name,
       variable: meta.variable,
       variableName: vObj.name,
+      theory: thMeta.theory,
+      theoryName: thObj.name,
+      aiRole: thMeta.aiRole,
+      aiRoleName: roleObj.name,
+      cognitiveLoad: thMeta.cognitiveLoad,
+      surfaces: thMeta.surfaces,
       family: t.family,
       seed: 1 + (i % 4),
       animated: false,
@@ -265,7 +290,7 @@ export function buildTasteCatalog({
       m: seedScores(meta.m, (i % 7) + 1, i),
       links: b.url ? [{ label: "Source", url: b.url }] : [],
       sort: 100 + i,
-      text: `${label} ${b.text ?? ""} ${b.why ?? ""} ${b.author ?? ""} ${b.subject ?? ""} ${t.name} ${domName} ${vObj.name} ${t.mech}`,
+      text: `${label} ${b.text ?? ""} ${b.why ?? ""} ${b.author ?? ""} ${b.subject ?? ""} ${t.name} ${domName} ${vObj.name} ${thObj.name} ${roleObj.name} ${t.mech}`,
     });
   }
 
@@ -325,6 +350,30 @@ export function buildTasteCatalog({
       test,
       match: test,
       crossLinks: (graph) => computeCrossLinks({ graph, facetId: `v:${v.id}` }),
+    });
+  }
+  for (const th of THEORY_SCHOOLS) {
+    const test = (it) => it.theory === th.id;
+    facets.push({
+      id: `th:${th.id}`,
+      group: "First-principles theory",
+      name: th.name,
+      color: th.night,
+      test,
+      match: test,
+      crossLinks: (graph) => computeCrossLinks({ graph, facetId: `th:${th.id}` }),
+    });
+  }
+  for (const role of AI_ROLES) {
+    const test = (it) => it.aiRole === role.id;
+    facets.push({
+      id: `ai:${role.id}`,
+      group: "AI-native role",
+      name: role.name,
+      color: role.night,
+      test,
+      match: test,
+      crossLinks: (graph) => computeCrossLinks({ graph, facetId: `ai:${role.id}` }),
     });
   }
   const activeLayers = [...new Set(items.map((x) => x.layer))];
@@ -390,11 +439,17 @@ export function computeCrossLinks({ graph, facetId, focusedItem, dissectItems })
     return links;
   }
 
-  // 3) Active Visual Variable facet: link wedges belonging to that variable
-  if (facetId?.startsWith("v:")) {
-    const varId = facetId.slice(2);
-    const col = varById[varId]?.night ?? "#d7b986";
-    const matchWedges = graph.wedges.filter((w) => (TECH_META[w.group]?.variable) === varId);
+  // 3) Active Visual Variable / Theory / AI-Native Role facet: link matching wedges across operations
+  if (facetId?.startsWith("v:") || facetId?.startsWith("th:") || facetId?.startsWith("ai:")) {
+    const [prefix, val] = facetId.split(":");
+    const col = prefix === "v" ? (varById[val]?.night ?? "#d7b986")
+      : prefix === "th" ? (theoryById[val]?.night ?? "#6ea8ff")
+      : (aiRoleById[val]?.night ?? "#4fd69a");
+    const matchWedges = graph.wedges.filter((w) => {
+      if (prefix === "v") return (TECH_META[w.group]?.variable) === val;
+      if (prefix === "th") return (TECHNIQUE_THEORY[w.group]?.theory) === val;
+      return (TECHNIQUE_THEORY[w.group]?.aiRole) === val;
+    });
     for (let i = 0; i < matchWedges.length - 1; i++) {
       links.push({ from: matchWedges[i].id, to: matchWedges[i + 1].id, color: col, dashed: true, alpha: 0.65, width: 1.4 });
     }

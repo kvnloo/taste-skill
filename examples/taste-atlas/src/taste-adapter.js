@@ -212,7 +212,14 @@ export function createTasteAdapter({ onImageReady, thumbCacheFactory, namespaceS
         </div>
         <div class="ta-note recipe">
           <div class="ta-k">UI RECIPE · BUILD IT</div>
-          <p>${esc(t.ui)}</p>
+          ${t.techId === "alive-canvas"
+            ? `<div class="ta-rules">
+                <span class="ta-rule"><b>MAX 1</b> live focal canvas</span>
+                <span class="ta-rule"><b>BG #141414</b> accent #e8654f / #d7b986</span>
+                <span class="ta-rule"><b>0 CHROME</b> no borders or idle spinners</span>
+                <span class="ta-rule"><b>STATE SYNC</b> 60fps voice-bound motion</span>
+              </div>`
+            : `<p>${esc(t.ui)}</p>`}
         </div>
       </div>`;
   }
@@ -255,7 +262,7 @@ export function createTasteAdapter({ onImageReady, thumbCacheFactory, namespaceS
     render(items, { esc, sel }) {
       if (!items.length) {
         return `<div class="dx-empty">
-          <div class="dx-eyebrow">IRIS REVERSE DISSECTION</div>
+          <div class="dx-eyebrow">REVERSE DISSECTION</div>
           <h3>Compare visuals to reconstruct their visual strategy.</h3>
           <p>Select 2 or more specimens (Shift-click on the canvas, tap <b>+ Dissect</b> on any card, or pick a curated pair below). Shared techniques light up in gold with live reverse-trace arcs across operations.</p>
           ${sel ? `<button type="button" class="dx-cta" data-act="dx-add-sel">+ Add “${esc(sel.name)}” to Dissect</button>` : ""}

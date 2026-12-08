@@ -2,7 +2,9 @@
 import { createAtlasApp } from "../engine/src/app/app.js";
 import { createThumbCache, namespaceSVG } from "../engine/src/ui/thumb-cache.js";
 import { createTasteAdapter } from "./taste-adapter.js";
+import { installTasteCanvasPolish } from "./taste-polish.js";
 
+const polish = installTasteCanvasPolish();
 let atlasApi = null;
 const adapter = createTasteAdapter({
   thumbCacheFactory: createThumbCache,
@@ -17,4 +19,5 @@ if (location.pathname === "/library" && !location.hash) {
 
 createAtlasApp({ root: document.body, adapter, base: "./" }).then((api) => {
   atlasApi = api;
+  polish.attach(api);
 });

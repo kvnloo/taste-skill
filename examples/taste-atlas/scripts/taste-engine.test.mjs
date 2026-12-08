@@ -140,7 +140,12 @@ test("createTasteAdapter satisfies the radial-atlas adapter contract, rendering,
   assert.match(cardHtml, /Copy site brief/);
 
   const dxEmpty = AD.dissect.render([], { esc, sel: item });
-  assert.match(dxEmpty, /IRIS REVERSE DISSECTION/);
+  assert.match(dxEmpty, /REVERSE DISSECTION/);
+  assert.doesNotMatch(dxEmpty, /IRIS REVERSE DISSECTION/);
+  const orbItem = cat.items.find((x) => x.id === "alive-canvas--1");
+  const orbHero = AD.cardHero(orbItem, { esc });
+  assert.match(orbHero, /MAX 1/);
+  assert.match(orbHero, /#141414/);
   const dxFull = AD.dissect.render([cat.items[0], cat.items[5]], { esc, sel: item });
   assert.match(dxFull, /RECONSTRUCTED STRATEGY/);
   assert.match(dxFull, /Copy Strategy Brief/);

@@ -109,7 +109,7 @@ export const UI = {
   "tactile-surface": "Material you can almost touch: soft shadows plus inner highlight, glass blur, chrome gradients, paper grain.",
   "warm-neutrals": "Bone, clay, sage and ink palette (#f4f2ed, #c9b8a3, #9aa58c, #1b1a17) with low-contrast borders.",
   "editorial-serif": "A large italic display serif for headlines over a quiet sans body; generous leading and line length ~60ch.",
-  "alive-canvas": "Quiet chrome around one live element (shader, generative canvas, looping video) that moves by itself.",
+  "alive-canvas": "MAX 1 live focal canvas · BG #141414 · ACCENT #e8654f / #d7b986 · 0 decorative borders or idle spinners · 60fps state-bound motion.",
 };
 
 export const TECHNIQUES = ALT?.techniques ?? T.map(([op, domain, id, name, family, mech, ex]) => ({

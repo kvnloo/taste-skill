@@ -261,7 +261,8 @@ function serve() {
   createServer((req, res) => {
     const u = new URL(req.url, LOCAL), m = u.pathname.match(/^\/s\/([a-z0-9-]{4,40})(\/.*)?$/);
     // One app: atlas (/), library (/library) and boards (/boards, /s/<id>/) share this origin, nav and theme.
-    if (u.pathname === "/" || u.pathname === "/library") return file(res, join(app, "index.html"));
+    if (u.pathname === "/" || u.pathname === "/library" || u.pathname === "/atlas" || u.pathname === "/atlas/" || u.pathname === "/atlas/index.html") return file(res, join(app, "index.html"));
+    if (u.pathname === "/landing" || u.pathname === "/landing/") return file(res, join(app, "landing.html"));
     if (u.pathname === "/boards") return file(res, join(app, "boards.html"));
     if (u.pathname === "/history") return file(res, join(app, "history.html"));
     if (u.pathname === "/onboard") return file(res, join(app, "onboard.html"));
@@ -282,7 +283,6 @@ function serve() {
         } catch (e) { res.writeHead(400).end(e.message); }
       }); return;
     }
-    if (u.pathname === "/atlas" || u.pathname === "/atlas/" || u.pathname === "/atlas/index.html") { res.writeHead(301, { location: "/" + u.search }).end(); return; }
     // /engine/* serves the radial-atlas engine modules and stylesheet cleanly (local clone, node_modules, or bundled ./engine).
     if (u.pathname.startsWith("/engine/")) {
       if (!engineRoot) return res.writeHead(503, { "content-type": "text/plain" }).end("radial-atlas engine not found. Run npm install or set ATLAS_ENGINE_DIR.");

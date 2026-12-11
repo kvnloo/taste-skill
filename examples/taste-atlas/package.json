@@ -5,6 +5,7 @@
   "description": "Visual taxonomy and reverse-dissection studio powered by radial-atlas",
   "scripts": {
     "serve": "node scripts/board.mjs serve",
+    "build": "node scripts/build-web.mjs",
     "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {

@@ -4,3 +4,9 @@ data
 
 # canvas build output (npm --prefix canvas run build)
 canvas/dist/
+
+# web build + local deps
+dist/
+node_modules/
+.vercel/
+public/media/*.mp4

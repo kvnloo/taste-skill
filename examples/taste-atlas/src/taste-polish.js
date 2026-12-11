@@ -417,6 +417,13 @@ export function installTasteCanvasHook() {
       capturingPills = false;
       return origSave();
     };
+    // Pill capture covers only the run of draws right after the pill font is set. The engine draws the pills last,
+    // so without this the capture flag leaked into the next frame and swallowed its bands and edges until the first save().
+    const origSetTransform = ctx.setTransform.bind(ctx);
+    ctx.setTransform = function (...args) {
+      capturingPills = false;
+      return origSetTransform(...args);
+    };
     ctx.fillRect = function (x, y, w, h) {
       if (!state.inOverlay && x === 0 && y === 0 && state.api?.A?.layoutMode === "tree") {
         rebalanceTreeOps(state.api.A.graph);

@@ -24,6 +24,7 @@ export const PROVIDERS = {
     profileUrl: "https://api.x.com/2/users/me?user.fields=profile_image_url,username,name",
     pkce: true,
     supportsImport: true,
+    importScope: "bookmark.read",
     clientId: (e) => e.X_CLIENT_ID,
     clientSecret: (e) => e.X_CLIENT_SECRET || null,
     normalizeProfile: (p) => ({ id: p?.data?.id, handle: p?.data?.username ? `@${p.data.username}` : null, name: p?.data?.name ?? null, avatar: (p?.data?.profile_image_url ?? "").replace("_normal", "_400x400") || null }),
@@ -38,6 +39,7 @@ export const PROVIDERS = {
     profileUrl: "https://api.github.com/user",
     pkce: true,
     supportsImport: true,
+    importScope: null, // stars are readable with the sign-in token itself
     clientId: (e) => e.GITHUB_CLIENT_ID,
     clientSecret: (e) => e.GITHUB_CLIENT_SECRET,
     normalizeProfile: (p) => ({ id: p?.id != null ? String(p.id) : null, handle: p?.login ? `@${p.login}` : null, name: p?.name ?? p?.login ?? null, avatar: p?.avatar_url ?? null }),
@@ -52,7 +54,9 @@ export const PROVIDERS = {
     profileUrl: "https://openidconnect.googleapis.com/v1/userinfo",
     pkce: true,
     nonce: true,
-    supportsImport: false,
+    supportsImport: true,
+    // Import needs incremental consent: plain Google sign-in grants no YouTube access.
+    importScope: "https://www.googleapis.com/auth/youtube.readonly",
     extraAuthParams: { access_type: "online", prompt: "select_account" },
     clientId: (e) => e.GOOGLE_CLIENT_ID,
     clientSecret: (e) => e.GOOGLE_CLIENT_SECRET,
@@ -205,6 +209,18 @@ export function mergeConnection(session, providerId, conn) {
   return { v: 1, connections: { ...base.connections, [providerId]: conn } };
 }
 
+/**
+ * Capability contract. `configured` (credentials exist) lives on /api/auth/providers. Per connection:
+ * `supportsImport` says the provider has an importer; `authorized` says this connection was granted the import scope.
+ */
+export function importAuthorized(providerId, conn) {
+  const p = PROVIDERS[providerId];
+  if (!p?.supportsImport || !conn) return false;
+  if (!p.importScope) return true;
+  const granted = String(conn.scope ?? "").split(/[\s,]+/).filter(Boolean);
+  return granted.includes(p.importScope);
+}
+
 /** Safe-for-browser projection: never includes accessToken / refreshToken. */
 export function publicSession(session) {
   const connections = {};
@@ -218,6 +234,7 @@ export function publicSession(session) {
       connectedAt: c.connectedAt ?? null,
       hasRefreshToken: Boolean(c.refreshToken),
       supportsImport: Boolean(PROVIDERS[id].supportsImport),
+      authorized: importAuthorized(id, c),
     };
   }
   const first = ["x", "github", "google", "apple"].map((id) => connections[id]).find(Boolean) ?? null;
@@ -250,7 +267,7 @@ export function decodeJwtClaims(jwt) {
 
 // ---- authorization request + token exchange ------------------------------------------------------------------------
 /** Read-only YouTube access (subscriptions list). Requested only when the user asks to import YouTube. */
-export const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
+export const YOUTUBE_SCOPE = PROVIDERS.google.importScope;
 
 /** Extra Google scopes asked for by `?scope=youtube` or `?youtube=1` on /api/auth/google/start. Plain login: none. */
 export function googleScopesFor(query = {}) {

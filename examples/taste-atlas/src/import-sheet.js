@@ -30,7 +30,35 @@ async function defaultStore() { return import("./bookmark-store.js"); }
  * Parse and store one import. Returns { ok, kind, message, bookmarks, entities, follows, skipped } and never throws:
  * a refused private import comes back as { ok:false, kind:"private", message: LEAK_MESSAGE } with nothing stored.
  */
-export async function ingestText(text, { name = "", store = null, sourceApp = null, now = new Date().toISOString() } = {}) {
+export const HANDLE_PLATFORMS = [{ id: "x", name: "X" }, { id: "youtube", name: "YouTube" }, { id: "github", name: "GitHub" }];
+
+/**
+ * Pure, store-free preview of pasted text, so the UI can show what will happen before anything is written.
+ * declared = profile URLs (explicit follows), links = other http(s) URLs (saves), unresolved = bare @handles with no
+ * platform yet, resolved = bare @handles the chosen `platform` turns into follows. Never throws, never echoes private data.
+ */
+export function previewPaste(text, { name = "", platform = null } = {}) {
+  const kind = sniffImport(text, { name });
+  const out = { kind, declared: [], links: [], unresolved: [], resolved: [] };
+  if (kind !== "refs") return out;
+  const seen = new Set();
+  for (const tok of String(text).split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)) {
+    if (seen.has(tok)) continue;
+    seen.add(tok);
+    const ref = parseProfileRef(tok);
+    if (ref && !ref.ambiguous) { out.declared.push({ platform: ref.platform, handle: ref.handle, url: ref.url }); continue; }
+    if (ref?.ambiguous || tok.startsWith("@")) {
+      const r = platform ? parseProfileRef(tok, { platform }) : null;
+      if (r && !r.ambiguous) out.resolved.push({ platform: r.platform, handle: r.handle, url: r.url });
+      else out.unresolved.push(tok.replace(/^@/, ""));
+      continue;
+    }
+    if (/^https?:\/\//i.test(tok)) out.links.push(tok.replace(/[),.;]+$/, ""));
+  }
+  return out;
+}
+
+export async function ingestText(text, { name = "", store = null, sourceApp = null, platform = null, now = new Date().toISOString() } = {}) {
   const kind = sniffImport(text, { name });
   const base = { ok: false, kind, bookmarks: 0, entities: 0, follows: 0, skipped: 0 };
   if (kind === "private") return { ...base, message: LEAK_MESSAGE };
@@ -49,7 +77,7 @@ export async function ingestText(text, { name = "", store = null, sourceApp = nu
     let follows = 0, entities = 0, skipped = 0;
     if (kind === "refs") {
       // Profile refs (github.com/user, youtube.com/@chan, x.com/user) become followed makers; plain links become saves.
-      const g = parsePastedRefs(text, { now });
+      const g = parsePastedRefs(text, platform ? { now, platform } : { now });
       const fol = g.edges.filter((e) => e.kind === "follows");
       skipped = g.skipped?.ambiguous ?? 0;
       if (fol.length) {
@@ -63,7 +91,7 @@ export async function ingestText(text, { name = "", store = null, sourceApp = nu
     const isProfile = (u) => { const r = u ? parseProfileRef(u) : null; return Boolean(r && !r.ambiguous); };
     const saves = kind === "refs" ? bookmarks.filter((b) => !isProfile(b.url)) : bookmarks;
     if (saves.length) await st.upsertBookmarks(saves);
-    if (!saves.length && !follows) return { ...base, skipped, message: skipped ? `Bare @handles are ambiguous: paste a full profile URL (x.com/…, github.com/…, youtube.com/@…).` : "No links or profiles found in that input." };
+    if (!saves.length && !follows) return { ...base, skipped, message: skipped ? `Bare @handles are ambiguous: pick X, YouTube or GitHub for them, or paste a full profile URL (x.com/…, github.com/…, youtube.com/@…).` : "No links or profiles found in that input." };
     const parts = [];
     if (saves.length) parts.push(`saved ${plural(saves.length, "item")}`);
     if (follows) parts.push(`followed ${plural(follows, "maker")}`);
@@ -72,7 +100,8 @@ export async function ingestText(text, { name = "", store = null, sourceApp = nu
     return { ...base, ok: true, bookmarks: saves.length, entities, follows, skipped, message: msg[0].toUpperCase() + msg.slice(1) + "." };
   } catch (e) {
     if (e?.code === "PRIVATE_DATA_REFUSED") return { ...base, kind: "private", message: LEAK_MESSAGE };
-    return { ...base, message: e?.message ? `Could not read that: ${e.message}` : "Could not read that input." };
+    // Generic on purpose: a parser error can quote the input, and imported text must never be echoed back.
+    return { ...base, message: "Could not read that input." };
   }
 }
 
@@ -102,7 +131,20 @@ export function summarizeResults(results) {
   if (refused) return { ok: false, private: true, message: LEAK_MESSAGE };
   const ok = results.filter((r) => r.ok);
   if (!ok.length) return { ok: false, message: results[0]?.message ?? "Nothing imported." };
-  return { ok: true, message: ok.map((r) => r.message).join(" ") };
+  const bookmarks = ok.reduce((n, r) => n + (r.bookmarks ?? 0), 0), follows = ok.reduce((n, r) => n + (r.follows ?? 0), 0);
+  return { ok: true, bookmarks, follows, message: ok.map((r) => r.message).join(" ") };
+}
+
+/** Where follows live. A follows-only import (Takeout, YouTube subscriptions, profile URLs) has no saves to place on
+ *  the radial atlas, so success points here instead of at an atlas that looks empty. */
+export const MAKERS_HREF = "/atlas?lens=makers";
+export const MAKERS_CTA = "See who you follow →";
+/** True when an import succeeded, stored follows, and saved nothing. Works on ingestText, summarizeResults and
+ *  server-import results (YouTube subscriptions are always follows). */
+export function isFollowsOnly(r) {
+  if (!r?.ok) return false;
+  if (r.follows === true) return (r.n ?? 0) > 0;
+  return !(r.bookmarks > 0) && r.follows > 0;
 }
 
 // ---- server connectors (same-origin /api/* only) ---------------------------------------------------------------------
@@ -149,6 +191,19 @@ export const SERVER_IMPORTS = {
     },
   },
 };
+
+/**
+ * One connector's state from /api/auth/providers + /api/auth/session:
+ * "unconfigured" (no credentials on this deployment), "connect" (configured, not signed in or unknown),
+ * "needs-scope" (signed in without the import scope), "authorized" (ready to import).
+ */
+export function connectorCapability(providerId, providers, session) {
+  const p = providers?.[providerId];
+  const c = session?.connections?.[providerId];
+  if (c) return c.authorized === false ? "needs-scope" : "authorized";
+  if (providers && p && !p.configured) return "unconfigured";
+  return "connect";
+}
 
 export function batchLine(id, res, total) {
   const what = id === "youtube" ? "channels followed" : id === "github" ? "stars saved" : "bookmarks saved";
@@ -210,6 +265,64 @@ const CONNECTORS = [
   { id: "youtube", name: "YouTube", what: "subscriptions", provider: "google" },
 ];
 
+const PP_CSS = `
+.pp{margin:8px 0 0;display:grid;gap:8px;font:400 12.5px/1.4 "Instrument Sans",system-ui,sans-serif;max-width:100%;min-width:0}
+.pp[hidden]{display:none}
+.pp-g{display:grid;gap:5px;min-width:0}
+.pp-h{font:500 10.5px/1.2 "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--mute,#888)}
+.pp-rows{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.pp-r{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;border-radius:999px;border:1px solid var(--line2,#444);color:var(--ink,inherit)}
+.pp-r.cand{border-style:dashed}
+.pp-r.unres{color:var(--mute,#888)}
+.pp-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pp-pick button{min-height:36px;min-width:44px;padding:0 12px;border-radius:999px;border:1px solid var(--line2,#444);background:transparent;color:var(--ink,inherit);font:600 12.5px "Instrument Sans",sans-serif;cursor:pointer;touch-action:manipulation}
+.pp-pick button[aria-pressed="true"]{background:var(--acc,var(--accent,#5b7cfa));border-color:var(--acc,var(--accent,#5b7cfa));color:#fff}
+.pp-note{margin:0;color:var(--mute,#888)}
+`;
+const PP_MAX = 12;
+const PNAME = Object.fromEntries(HANDLE_PLATFORMS.map((p) => [p.id, p.name]));
+
+/**
+ * Live preview + platform picker for a paste box. Declared follows, saves and unresolved @handles are listed in separate
+ * groups; when bare handles are present a X / YouTube / GitHub picker appears, and the chosen platform's candidates are
+ * shown dashed (resolved, not declared). Text only, never innerHTML. Returns { platform(), reset() } for the import call.
+ */
+export function mountPastePreview(textarea, { after = textarea } = {}) {
+  if (typeof document === "undefined" || !textarea) return { platform: () => null, reset() {} };
+  if (!document.getElementById("ta-pp-css")) document.head.append(el("style", { id: "ta-pp-css", text: PP_CSS }));
+  let platform = null;
+  const box = el("div", { class: "pp", "data-paste-preview": "", hidden: true, "aria-live": "polite" });
+  after.after(box);
+  const rows = (items, cls, fmt) => el("div", { class: "pp-rows" },
+    ...items.slice(0, PP_MAX).map((x) => el("span", { class: `pp-r ${cls}`, title: fmt(x), text: fmt(x) })),
+    items.length > PP_MAX ? el("span", { class: "pp-r unres", text: `+${items.length - PP_MAX} more` }) : null);
+  const group = (key, label, items, cls, fmt) => items.length
+    ? el("div", { class: "pp-g", "data-pp": key }, el("span", { class: "pp-h", text: `${label} · ${items.length}` }), rows(items, cls, fmt)) : null;
+  function render() {
+    const v = previewPaste(textarea.value, { platform });
+    if (v.kind === "csv-unsupported") { box.replaceChildren(el("p", { class: "pp-note", "data-pp": "csv", text: "Generic CSV is not supported. Only YouTube Takeout subscriptions.csv is." })); box.hidden = false; return; }
+    const pending = v.unresolved.length + v.resolved.length;
+    if (v.kind !== "refs" || (!v.declared.length && !v.links.length && !pending)) { box.replaceChildren(); box.hidden = true; return; }
+    const kids = [
+      group("declared", "Follows (profile URLs)", v.declared, "", (r) => `${r.platform === "github" ? r.handle : `@${r.handle}`} · ${PNAME[r.platform]}`),
+      group("links", "Saves (links)", v.links, "", (u) => { try { const x = new URL(u); return x.host + (x.pathname.length > 1 ? x.pathname : ""); } catch { return u; } }),
+      group("resolved", platform ? `@handles as ${PNAME[platform]} (your pick)` : "", v.resolved, "cand", (r) => `@${r.handle} → ${r.url.replace(/^https:\/\/(www\.)?/, "")}`),
+      group("unresolved", platform ? `Not valid on ${PNAME[platform]}, skipped` : "Unresolved @handles, skipped unless you pick", v.unresolved, "unres", (h) => `@${h}`),
+    ];
+    if (pending) {
+      kids.push(el("div", { class: "pp-pick", role: "group", "aria-label": "Which platform are these @handles on?" },
+        el("span", { class: "pp-h", text: "These @handles are on" }),
+        ...HANDLE_PLATFORMS.map((p) => el("button", { type: "button", "data-act": "handle-platform", "data-platform": p.id, "aria-pressed": String(platform === p.id), text: p.name,
+          onclick: () => { platform = platform === p.id ? null : p.id; render(); } }))));
+    }
+    box.replaceChildren(...kids.filter(Boolean));
+    box.hidden = false;
+  }
+  textarea.addEventListener("input", render);
+  render();
+  return { platform: () => platform, reset() { platform = null; render(); }, render };
+}
+
 /** Mount the overlay Import Sheet (used on /atlas). Opens on #import, ?import=1, or a click on #ta-pill. */
 export function mountImportSheet({ surface = "atlas", store = null } = {}) {
   if (typeof document === "undefined") return null;
@@ -222,7 +335,10 @@ export function mountImportSheet({ surface = "atlas", store = null } = {}) {
   let providers = null, session = null;
 
   const status = el("p", { class: "is-status", role: "status", "aria-live": "polite" });
-  const say = (msg, tone = "") => { status.textContent = msg; status.className = `is-status ${tone}`; };
+  const say = (msg, tone = "", res = null) => {
+    status.textContent = msg; status.className = `is-status ${tone}`;
+    if (isFollowsOnly(res)) status.append(" ", el("a", { class: "is-makers", "data-act": "open-makers", href: MAKERS_HREF, text: MAKERS_CTA }));
+  };
   const conn = el("div", { class: "is-conn" });
   const file = el("input", { type: "file", accept: ACCEPT, multiple: true, hidden: true });
   const drop = el("label", { class: "is-drop", tabindex: "0" }, file, el("b", { text: "Drop a file" }), el("i", { text: "YouTube Takeout subscriptions.csv · bookmarks .html · .json export" }));
@@ -239,6 +355,7 @@ export function mountImportSheet({ surface = "atlas", store = null } = {}) {
       el("div", { class: "is-row", style: "margin-top:8px" }, el("button", { type: "button", class: "is-btn", "data-act": "paste", text: "Import pasted", onclick: () => paste() }))),
     status,
     el("p", { class: "is-foot", text: `${LEAK_MESSAGE}: they are refused here, never uploaded.` }));
+  const pp = mountPastePreview(text);
   const root = el("div", { id: "ta-import", "aria-hidden": "true", onclick: (e) => { if (e.target === root) close(); } }, card);
   document.body.append(root);
 
@@ -268,11 +385,14 @@ export function mountImportSheet({ surface = "atlas", store = null } = {}) {
   function renderConnectors() {
     conn.replaceChildren(...CONNECTORS.map((c) => {
       const p = providers?.[c.provider];
-      const live = Boolean(session?.connections?.[c.provider]);
-      const row = el("div", { class: "is-c", "data-connector": c.id }, el("b", { text: `${c.name} ${c.what}` }));
-      if (live) {
+      const cap = connectorCapability(c.provider, providers, session);
+      const row = el("div", { class: "is-c", "data-connector": c.id, "data-cap": cap }, el("b", { text: `${c.name} ${c.what}` }));
+      if (cap === "authorized") {
         row.append(el("button", { type: "button", class: "is-btn live", "data-act": `import-${c.id}`, onclick: () => runImport(c.id) }, el("span", { class: "dot" }), cursors[c.id] ? "Load more" : `Import ${c.what}`));
-      } else if (providers && p && !p.configured) {
+      } else if (cap === "needs-scope") {
+        row.append(el("a", { class: "is-btn", "data-act": `grant-${c.id}`, href: SERVER_IMPORTS[c.id].connect }, el("span", { class: "dot" }), `Allow ${c.name} ${c.what}`));
+        row.append(el("small", { text: `Signed in, but ${c.name} ${c.what} access was not granted. Read-only.` }));
+      } else if (cap === "unconfigured") {
         row.append(el("button", { type: "button", class: "is-btn", "data-act": `setup-${c.id}`, "aria-expanded": "false", onclick: (e) => {
           const box = row.querySelector(".is-setup");
           box.hidden = !box.hidden; e.currentTarget.setAttribute("aria-expanded", String(!box.hidden));
@@ -306,7 +426,7 @@ export function mountImportSheet({ surface = "atlas", store = null } = {}) {
     }
     totals[id] = (totals[id] ?? 0) + res.n;
     cursors[id] = res.next;
-    say(batchLine(id, res, totals[id]), "ok");
+    say(batchLine(id, res, totals[id]), "ok", res);
     renderConnectors();
   }
 
@@ -316,22 +436,29 @@ export function mountImportSheet({ surface = "atlas", store = null } = {}) {
     say(r.message, "ok");
   }
   async function paste() {
-    const r = await ingestText(text.value, { store: await getStore() });
-    say(r.message, r.ok ? "ok" : "err");
-    if (r.ok) text.value = "";
+    const r = await ingestText(text.value, { store: await getStore(), platform: pp.platform() });
+    say(r.message, r.ok ? "ok" : "err", r);
+    if (r.ok) { text.value = ""; pp.reset(); }
   }
   async function files(fileList) {
     // Snapshot synchronously: the input's live FileList is emptied by `file.value = ""` before any await resolves.
     const list = [...(fileList ?? [])];
     if (!list.length) return;
     const s = summarizeResults(await ingestFiles(list, { store: await getStore() }));
-    say(s.message, s.ok ? "ok" : "err");
+    say(s.message, s.ok ? "ok" : "err", s);
   }
   file.addEventListener("change", () => { files(file.files); file.value = ""; });
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } });
+  // The open sheet owns every drop inside it (drop zone, card, backdrop): handled here once, never bubbled to the
+  // engine's window listener, so nothing is imported twice or past the guard.
   for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
-  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); });
-  drop.addEventListener("drop", (e) => files(e.dataTransfer?.files));
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  root.addEventListener("dragover", (e) => { e.preventDefault(); e.stopPropagation(); });
+  root.addEventListener("drop", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    drop.classList.remove("over");
+    files(e.dataTransfer?.files);
+  });
 
   // The account pill's "Import" link opens this sheet in place instead of leaving the atlas.
   document.addEventListener("click", (e) => {

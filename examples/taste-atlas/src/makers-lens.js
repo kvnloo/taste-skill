@@ -84,6 +84,10 @@ const CSS = `
 #ta-lens button{font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b);background:transparent;border:0;border-radius:999px;padding:6px 12px;cursor:pointer;white-space:nowrap}
 #ta-lens button[aria-pressed="true"]{color:var(--bg,#0e1013);background:var(--ink,#eee9df)}
 #ta-lens button:focus-visible{outline:2px solid var(--acc,#e4633c);outline-offset:1px}
+#ta-theme{position:fixed;z-index:59;display:grid;place-items:center;box-sizing:border-box;width:34px;height:34px;padding:0;border:1px solid var(--line2,#2a2d33);border-radius:999px;background:var(--panel,rgba(18,20,24,.92));color:var(--ink,#eee9df);font:600 15px/1 system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(8px);touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#ta-theme:hover{border-color:var(--acc,#e4633c)}
+#ta-theme:focus-visible{outline:2px solid var(--acc,#e4633c);outline-offset:2px}
+@media (max-width:640px),(pointer:coarse){#ta-theme{width:44px;height:44px}}
 #ta-makers{position:fixed;z-index:9;display:none;flex-direction:column;box-sizing:border-box;overflow:hidden;border:1px solid var(--line2,#2a2d33);border-radius:16px;background:var(--panel,rgba(18,20,24,.96));color:var(--ink,#eee9df);backdrop-filter:blur(10px);box-shadow:0 18px 50px rgba(0,0,0,.35)}
 #ta-makers.on{display:flex}
 #ta-makers .mk-head{padding:14px 16px 10px;border-bottom:1px solid var(--line,#1d2025)}
@@ -117,6 +121,25 @@ const CSS = `
 #ta-makers .mk-u details p{margin:4px 0 0;font:400 12px/1.45 "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b)}
 @media (max-width:640px){#ta-lens button{padding:5px 9px;font-size:11px}#ta-makers{border-radius:14px}}
 `;
+
+/**
+ * Narrow a groupMakers() view by the shared atlas search text. A maker whose name, handle or platform matches keeps
+ * all of its work; otherwise only its matching artifacts stay, and a maker with none drops out. Unplaced items match
+ * on title. Counts are left as they were so the summary line still describes the whole lens.
+ */
+export function filterMakers(view, query) {
+  const q = String(query ?? "").trim().toLowerCase();
+  if (!q || !view) return view;
+  const has = (...xs) => xs.some((x) => x != null && String(x).toLowerCase().includes(q));
+  const makers = [];
+  for (const m of view.makers ?? []) {
+    if (has(m.label, m.id, m.platform, PLATFORM_LABEL[m.platform])) { makers.push(m); continue; }
+    const artifacts = (m.artifacts ?? []).filter((a) => has(a.title, a.url, a.technique));
+    if (artifacts.length) makers.push({ ...m, artifacts });
+  }
+  const unplaced = (view.unplaced ?? []).filter((u) => has(u.title));
+  return { ...view, makers, unplaced };
+}
 
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
@@ -187,12 +210,28 @@ export function mountMakersLens(api, { store } = {}) {
   const bMake = el("button", { type: "button", "aria-pressed": "false", text: "Makers", onclick: () => setLens("makers") });
   toggle.append(bTech, bMake);
 
+  // Theme toggle: the engine owns the theme (api.setTheme persists it as localStorage "atlas-theme"); this is only a
+  // visible, touch-sized way to flip it, kept in sync with the command menu, the "t" key and other tabs.
+  const themeBtn = el("button", { id: "ta-theme", type: "button", "aria-label": "Light theme", onclick: () => {
+    const cur = api?.state?.theme ?? document.documentElement.dataset.theme ?? "dark";
+    api?.setTheme?.(cur === "light" ? "dark" : "light");
+    syncTheme();
+  } });
+  function syncTheme() {
+    const t = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    // Same convention as the engine's own #theme button: pressed = light, sun for light, half-moon for dark.
+    themeBtn.setAttribute("aria-pressed", String(t === "light"));
+    themeBtn.title = t === "light" ? "Paper theme on. Switch to Dark" : "Dark theme on. Switch to Paper";
+    themeBtn.textContent = t === "light" ? "\u2600\ufe0e" : "\u25d0";
+  }
+  syncTheme();
+
   const panel = el("section", { id: "ta-makers", "aria-label": "Makers", "aria-hidden": "true" });
   const sub = el("div", { class: "mk-sub" });
   const chips = el("div", { class: "mk-chips", role: "group", "aria-label": "Source" });
   const body = el("div", { class: "mk-body" });
   panel.append(el("div", { class: "mk-head" }, el("h2", { text: "Makers" }), sub, chips), body);
-  document.body.append(toggle, panel);
+  document.body.append(toggle, themeBtn, panel);
 
   const techName = (id) => api?.techById?.get?.(id)?.name ?? String(id).replace(/-/g, " ");
 
@@ -204,30 +243,43 @@ export function mountMakersLens(api, { store } = {}) {
     const sheet = document.getElementById("sheet")?.getBoundingClientRect();
     const mobile = vw <= 640;
     const tw = toggle.offsetWidth || 150, th = toggle.offsetHeight || 32;
+    const bw = themeBtn.offsetWidth || 34, bh = themeBtn.offsetHeight || 34, gap = 6;
+    const gw = tw + gap + bw, gh = Math.max(th, bh);
     let left, top, wrapped = false;
     if (mobile) {
       const lo = (brand?.right ?? 150) + 8, hi = (pill?.left ?? vw - 60) - 8;
-      if (hi - lo >= tw) {
-        left = lo + (hi - lo - tw) / 2;
-        top = pill ? pill.top + (pill.height - th) / 2 : 10;
+      if (hi - lo >= gw) {
+        left = lo + (hi - lo - gw) / 2;
+        top = pill ? pill.top + (pill.height - gh) / 2 : 10;
       } else {
         // No room between brand and pill (a long brand or a counted pill at ~390px): take a second row, right-aligned.
         wrapped = true;
-        left = vw - tw - 8;
+        left = vw - gw - 8;
         top = Math.max(pill?.bottom ?? 0, brand?.bottom ?? 0, 40) + 6;
       }
     } else {
       left = (pill?.right ?? 340) + 12;
-      top = pill ? pill.top + (pill.height - th) / 2 : 10;
+      top = pill ? pill.top + (pill.height - gh) / 2 : 10;
     }
-    toggle.style.left = `${Math.round(Math.max(8, Math.min(left, vw - tw - 8)))}px`;
-    toggle.style.top = `${Math.round(Math.max(6, top))}px`;
+    left = Math.round(Math.max(8, Math.min(left, vw - gw - 8)));
+    top = Math.round(Math.max(6, top));
+    toggle.style.left = `${left}px`;
+    toggle.style.top = `${top + Math.round((gh - th) / 2)}px`;
+    themeBtn.style.left = `${left + tw + gap}px`;
+    themeBtn.style.top = `${top + Math.round((gh - bh) / 2)}px`;
 
     const railTop = rail && rail.height ? rail.top : vh - 56;
     const bottom = Math.max(8, Math.round(vh - railTop + 8));
     if (mobile) {
-      const panelTop = wrapped ? Math.round(top + th + 8) : 60;
-      Object.assign(panel.style, { left: "8px", right: "8px", width: "auto", top: `${panelTop}px`, bottom: `${bottom}px` });
+      // The shared search lives in the engine's bottom sheet. When it is raised (search focused or filled),
+      // sit below its search row so #q and its clear button stay usable; at rest, stop above the sheet.
+      const dock = document.querySelector("#sheet .dock")?.getBoundingClientRect();
+      const raised = dock && dock.height && dock.top < vh / 2;
+      const headTop = wrapped ? Math.round(top + gh + 8) : Math.max(60, Math.round(top + gh + 8));
+      const panelTop = raised ? Math.max(headTop, Math.round(dock.bottom + 8)) : headTop;
+      const floor = raised ? vh : Math.min(railTop, sheet && sheet.height ? sheet.top : vh);
+      const panelBottom = Math.max(8, Math.round(vh - floor + 8));
+      Object.assign(panel.style, { left: "8px", right: "8px", width: "auto", top: `${panelTop}px`, bottom: `${panelBottom}px` });
     } else {
       const sideSheet = sheet && sheet.width && sheet.left > vw / 2 ? sheet.left : vw;
       const w = Math.max(280, Math.min(440, sideSheet - 14 - 16));
@@ -247,10 +299,12 @@ export function mountMakersLens(api, { store } = {}) {
 
   function paint() {
     if (!data) return;
-    const view = groupMakers(data.raw, { source });
+    const q = (document.getElementById("q")?.value ?? "").trim();
+    const view = filterMakers(groupMakers(data.raw, { source }), q);
     data.counts = groupMakers(data.raw).counts; // chip counts always from the unfiltered set
     const c = view.counts;
-    sub.textContent = `${c.makers} makers · ${c.followed} followed · ${c.placed} placed · ${c.unplaced} unplaced`;
+    sub.textContent = `${c.makers} makers · ${c.followed} followed · ${c.placed} placed · ${c.unplaced} unplaced`
+      + (q ? ` · ${view.makers.length} matching \u201c${q}\u201d` : "");
     renderChips();
     for (const d of body.querySelectorAll("details.mk-card[open]")) open.add(d.dataset.maker);
     const keepUnplaced = body.querySelector("#ta-unplaced")?.open;
@@ -290,15 +344,42 @@ export function mountMakersLens(api, { store } = {}) {
   }
 
   addEventListener("resize", layout);
+  // One search box for both lenses: the engine's #q filters techniques, the same text filters makers here.
+  const repaintIfMakers = () => { if (lens === "makers") paint(); };
+  document.getElementById("q")?.addEventListener("input", repaintIfMakers);
+  document.getElementById("clear")?.addEventListener("click", () => setTimeout(repaintIfMakers, 0));
+  // "Open Makers" links (the Import Sheet's follows-only CTA) switch the lens in place instead of reloading /atlas.
+  document.addEventListener("click", (e) => {
+    const a = e.target?.closest?.('[data-act="open-makers"]');
+    if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    document.querySelector("#ta-import.on .is-x")?.click();
+    setLens("makers");
+  }, true);
+  new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  addEventListener("storage", (e) => {
+    if (e.key !== `${api?.adapter?.id ?? "atlas"}-theme` || e.newValue == null) return;
+    try {
+      const t = JSON.parse(e.newValue);
+      if ((t === "light" || t === "dark") && t !== api?.state?.theme) api?.setTheme?.(t);
+    } catch { /* not ours */ }
+  });
   addEventListener("taste:graph-changed", schedule);
   addEventListener("taste:bookmarks-changed", schedule);
   // The pill and the sheet settle after first paint; re-measure once they have.
   if (typeof ResizeObserver !== "undefined") {
     const ro = new ResizeObserver(layout);
     for (const id of ["ta-pill", "sheet", "rail"]) { const n = document.getElementById(id); if (n) ro.observe(n); }
+    ro.observe(toggle);
     const brandEl = document.querySelector(".top .brand, a.brand");
     if (brandEl) ro.observe(brandEl);
   }
+  // The mobile sheet slides (a transform, which ResizeObserver misses) when the search gains focus or text.
+  const relayout = () => requestAnimationFrame(layout);
+  const sheetEl = document.getElementById("sheet");
+  sheetEl?.addEventListener("transitionend", relayout);
+  if (sheetEl) new MutationObserver(relayout).observe(sheetEl, { attributes: true, attributeFilter: ["class", "style"] });
+  for (const ev of ["focus", "blur", "input"]) document.getElementById("q")?.addEventListener(ev, relayout);
   requestAnimationFrame(layout);
   setTimeout(layout, 400);
   refresh();

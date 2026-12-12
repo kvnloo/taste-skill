@@ -3,12 +3,11 @@
 // parts with stay greyed at the edge, and the camera flies onto its screens: real captures in journey order, wired by
 // the flow between them, each badged with its critic verdict. Drawn on the Work canvas in world units, so the atlas's
 // own pan, zoom and fly drive it. Picking a screen fills the shelf with what shaped it: the critic's issues and fix,
-// takes over time, your asks, board pins and ideas, commits, and the colours, fonts and libraries in its code now.
+// takes over time, your asks, board pins, commits, and the colours, fonts and libraries in its code now.
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const day = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : "");
 const src = (p) => (/^(https?:|\/)/.test(p) ? p : `./data/${p}`);
 export const VERDICT = { works: "#1f8a5b", rough: "#c27c0e", broken: "#d6453d" };
-const SCENE = { live: "#1f8a5b", still: "#c27c0e", fix: "#d6453d" };
 const FW = 12; // frame width in world units; the camera zooms to it
 
 // Deck order, like a player queue: from the journey (null) Next opens screen 1, Prev from screen 1 returns to the
@@ -98,10 +97,10 @@ export function createProject(W, { P, C }) {
     }
     // Screens.
     for (const f of frames.values()) {
-      const { s, x, y, w, h } = f, on = s.id === sel, hv = hover === `screen:${s.id}`, v = s.critic?.verdict, vc = VERDICT[v] ?? SCENE[s.scene?.state] ?? mute;
+      const { s, x, y, w, h } = f, on = s.id === sel, hv = hover === `screen:${s.id}`, v = s.critic?.verdict, vc = VERDICT[v] ?? mute;
       ctx.globalAlpha = lit && !lit.has(s.id) ? 0.35 : 1;
       ctx.fillStyle = dark ? "#22282b" : "#e4e0d6"; ctx.fillRect(x, y, w, h);
-      const im = px(w) > 8 ? img(src(s.shot)) : null;
+      const im = px(w) > 8 && s.shot ? img(src(s.shot)) : null;
       if (im) { const k = Math.min(w / im.width, h / im.height), dw = im.width * k, dh = im.height * k; ctx.drawImage(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); }
       ctx.strokeStyle = on ? blue : hv ? ink : vc; ctx.lineWidth = lw(on ? 3.5 : hv ? 2.5 : 1.5); ctx.setLineDash(s.branch ? [lw(5), lw(4)] : []); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
       halo(x - lw(2), y + h + lw(3), w + G.gx * 0.8, lw(31)); ctx.globalAlpha = lit && !lit.has(s.id) ? 0.35 : 1;
@@ -122,7 +121,7 @@ export function createProject(W, { P, C }) {
         }
         ctx.globalAlpha = 1;
       }
-      const tag = v ?? s.scene?.state;
+      const tag = v;
       if (tag && px(w) > 40) { const tw = lw(tag.length * 7.5 + 12), th = lw(17); ctx.fillStyle = vc; ctx.fillRect(x + lw(4), y + lw(4), tw, th); text(tag, x + lw(4) + tw / 2, y + lw(4) + th * 0.72, 11, "#fff", { weight: 600, font: mono }); }
     }
     ctx.globalAlpha = 1;
@@ -140,20 +139,19 @@ export function createProject(W, { P, C }) {
     const tally = Object.keys(VERDICT).map((k) => [k, D.screens.filter((x) => x.critic?.verdict === k).length]).filter(([, n]) => n);
     if (!s) return { kind: "PROJECT · JOURNEY", title, n: D.screens.length, items: [], html: `<div class="pj-ctx">
       <p class="pj-flow">${D.screens.length} screens in journey order${tally.length ? ` · critic ${tally.map(([k, n]) => `<b style="color:${VERDICT[k]}">${n} ${k}</b>`).join(" · ")}` : ""}${D.critic?.source ? `<br><small>${esc(D.critic.source)}</small>` : ""}</p>
-      <ol class="pj-list">${D.screens.map((x, i) => `<li><a href="#" data-pjscreen="${esc(x.id)}"><img loading="lazy" src="${esc(src(x.shot))}" alt="" /><span><b>${String(i + 1).padStart(2, "0")} ${esc(x.name)}</b><small>${esc(D.phases.find((q) => q.id === x.phase)?.name ?? x.phase)}${x.critic ? ` · <em style="--c:${VERDICT[x.critic.verdict]}">${esc(x.critic.verdict)}</em> ${esc(x.critic.issues[0] ?? "")}` : x.brief?.lede ? ` · ${esc(x.brief.lede)}` : ""}</small></span></a></li>`).join("")}</ol></div>` };
+      <ol class="pj-list">${D.screens.map((x, i) => `<li><a href="#" data-pjscreen="${esc(x.id)}">${x.shot ? `<img loading="lazy" src="${esc(src(x.shot))}" alt="" />` : ""}<span><b>${String(i + 1).padStart(2, "0")} ${esc(x.name)}</b><small>${esc(D.phases.find((q) => q.id === x.phase)?.name ?? x.phase)}${x.critic ? ` · <em style="--c:${VERDICT[x.critic.verdict]}">${esc(x.critic.verdict)}</em> ${esc(x.critic.issues[0] ?? "")}` : x.brief?.lede ? ` · ${esc(x.brief.lede)}` : ""}</small></span></a></li>`).join("")}</ol></div>` };
     const i = D.screens.indexOf(s), pins = D.pins.filter((x) => x.screens.includes(s.id)), next = s.next.map(([to, why]) => [D.screens.find((x) => x.id === to), why]).filter(([x]) => x);
     const from = D.screens.filter((x) => x.next.some(([to]) => to === s.id));
     const tl = [...s.asks.map((a) => ({ t: a.t, k: "ask", h: `<b>You asked</b> ${esc(a.text)}` })), ...s.notes.map((n) => ({ t: n.t, k: "note", h: `<b>Board note</b> ${esc(n.text)}` })),
       ...s.commits.slice(0, 18).map((c) => ({ t: c.t, k: c.design ? "design" : "commit", h: `<a href="https://github.com/${esc(c.gh)}/commit/${esc(c.h)}" target="_blank" rel="noopener"><code>${esc(c.h)}</code></a> ${esc(c.s)}` }))].sort((a, b) => b.t - a.t);
     const lum = (c) => { const v = parseInt(c.slice(1), 16); return 0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255); };
-    const cr = s.critic, bf = s.brief, shots = [s.shot, ...s.takes];
+    const cr = s.critic, bf = s.brief, shots = [s.shot, ...s.takes].filter(Boolean);
     return { kind: `${esc(title.toUpperCase())} · ${String(i + 1).padStart(2, "0")} OF ${D.screens.length}`, title: s.name, n: "", items: [], html: `<div class="pj-ctx">
       <p class="pj-flow"><a href="#" data-pjscreen="">← journey</a> · ${esc(D.phases.find((q) => q.id === s.phase)?.name)} · ${esc(C.get(`${D.id}/${s.component}`)?.name ?? s.component)}</p>
       ${cr ? `<div class="pj-critic" style="--c:${VERDICT[cr.verdict]}"><div class="pj-k">Critic · <em>${esc(cr.verdict)}</em></div>${cr.who ? `<p><b>${esc(cr.who)}</b> ${esc(cr.did)}</p>` : ""}${cr.goal ? `<p class="pj-goal">${esc(cr.goal)}</p>` : ""}
         <ul>${cr.issues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p><b>Fix</b> ${esc(cr.fix)}</p></div>` : ""}
       ${bf ? `<div class="pj-brief">${bf.lede ? `<p class="pj-goal">${esc(bf.lede)}</p>` : ""}${bf.facts?.length ? `<ul>${bf.facts.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}${bf.links?.length ? `<p class="pj-flow">${bf.links.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(" · ")}</p>` : ""}</div>` : ""}
-      ${s.scene ? `<p class="pj-scene"><em style="--c:${SCENE[s.scene.state] ?? "#8a857a"}">${esc(s.scene.state)}</em> film beat “${esc(s.scene.name)}” · ${esc(s.scene.note)}</p>` : ""}
-      <img class="pj-hero" data-pjview src="${esc(src(s.shot))}" alt="Open ${esc(s.name)} full screen" title="Tap to view full screen; swipe for the next slide" />
+      ${s.shot ? "" : `<p class="pj-flow">No capture yet.</p>`}<img class="pj-hero" data-pjview ${s.shot ? "" : "hidden "}src="${esc(s.shot ? src(s.shot) : "")}" alt="Open ${esc(s.name)} full screen" title="Tap to view full screen; swipe for the next slide" />
       ${s.frames?.length ? `<div class="pj-k">Storyboard · ${s.frames.length} frames</div><div class="pj-takes pj-frames">${s.frames.map((x, j) => `<figure><img data-take="${esc(src(x))}" src="${esc(src(x))}" alt="" /><figcaption>${j + 1}</figcaption></figure>`).join("")}</div>` : ""}
       ${shots.length > 1 ? `<div class="pj-k">Takes over time · ${shots.length}</div><div class="pj-takes">${shots.map((x, j) => `<figure><img data-take="${esc(src(x))}" class="${j ? "" : "on"}" src="${esc(src(x))}" alt="" /><figcaption>${j ? esc(x.split("/").at(-1).replace(/\.\w+$/, "")) : "current"}</figcaption></figure>`).join("")}</div>` : ""}
       <p class="pj-flow">${from.length ? `from ${from.map((x) => `<a href="#" data-pjscreen="${esc(x.id)}">${esc(x.name)}</a>`).join(", ")}` : "start of the journey"}${next.length ? ` · next ${next.map(([x, why]) => `<a href="#" data-pjscreen="${esc(x.id)}">${esc(x.name)}</a> <small>(${esc(why)})</small>`).join(", ")}` : ""}</p>
@@ -161,7 +159,6 @@ export function createProject(W, { P, C }) {
       ${s.colors.length ? `<div class="pj-k">Colours in its code now</div><div class="pj-sws">${s.colors.map(([c, n]) => `<span class="pj-sw" style="--c:${esc(c)};color:${lum(c) > 150 ? "#1b1a17" : "#fff"}" title="${esc(c)} · ${n}×">${esc(c)}</span>`).join("")}</div>` : ""}
       ${s.fonts.length ? `<div class="pj-k">Fonts</div><p class="pj-tags">${s.fonts.map(([f, n]) => `<span style="font-family:'${esc(f)}'">${esc(f)} <small>${n}×</small></span>`).join("")}</p>` : ""}
       ${s.libs.length ? `<div class="pj-k">Libraries it imports</div><p class="pj-tags">${s.libs.map(([l, n]) => `<span>${esc(l)} <small>${n}</small></span>`).join("")}</p>` : ""}
-      ${s.ideas.length ? `<div class="pj-k">Ideas</div><ul class="pj-ideas">${s.ideas.map((x) => `<li>${esc(x.text)} <small>${esc(x.kind)} · ${esc(x.stream)}</small></li>`).join("")}</ul>` : ""}
       <div class="pj-k">Design choices over time · ${s.asksTotal} asks · ${s.commits.length} commits in ${D.windowDays}d</div><ol class="pj-tl">${tl.map((x) => `<li class="${x.k}"><time>${day(x.t)}</time>${x.h}</li>`).join("") || "<li>Nothing in the window yet.</li>"}</ol>
       ${s.sessions.length ? `<div class="pj-k">Conversations it came up in</div><ul class="pj-sess">${s.sessions.map((x) => `<li>${esc(x.title ?? x.id)} <small>${x.n}× · ${esc(x.id.slice(0, 15))}</small></li>`).join("")}</ul>` : ""}
       <div class="pj-k">Code</div><p class="pj-tags">${s.code.map((c) => `<a href="https://github.com/${esc(c.gh)}" target="_blank" rel="noopener">${esc(c.repo)} · ${c.files} files · ${c.commits} commits</a>`).join("")}</p></div>` };
@@ -181,7 +178,7 @@ export function createProject(W, { P, C }) {
     step: (d) => stepId(D?.screens.map((x) => x.id) ?? [], sel, d),
     // The selected slide for the full-screen viewer.
     bar: () => (D ? deckBar(sel ? frames.get(sel).i : -1, D.screens.length) : ""),
-    slide: () => { const f = sel && frames.get(sel); return f ? { id: sel, i: f.i, n: D.screens.length, name: f.s.name, shot: src(f.s.shot) } : null; },
+    slide: () => { const f = sel && frames.get(sel); return f ? { id: sel, i: f.i, n: D.screens.length, name: f.s.name, shot: f.s.shot ? src(f.s.shot) : null } : null; },
     box: () => box, paint, hit, shelf,
     state: () => ({ open: D?.id ?? null, sel, screens: D?.screens.length ?? 0, cols: G?.cols ?? 0, frames: [...frames.values()].map((f) => ({ id: f.s.id, x: f.x, y: f.y, w: f.w, h: f.h, verdict: f.s.critic?.verdict ?? null })), ghosts: ghosts.map((g) => g.id), box, home }),
   };

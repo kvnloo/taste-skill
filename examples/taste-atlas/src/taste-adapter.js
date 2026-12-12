@@ -15,6 +15,7 @@ import { drawNodeIcon, iconSVG, iconKeyForNode } from "./icons.js";
 import { specimenMarkup, createSpecimenCache } from "./specimen-cache.js";
 import { parseUrlOrJsonInput, classifyBookmark, stableHash } from "./taste-classifier.js";
 import { listBookmarks } from "./bookmark-store.js";
+import { assertSafePublicImport } from "./entities.js";
 
 const RAMPS = {
   contrast: [[70, 92, 110], [95, 211, 220], [255, 214, 102], [255, 110, 150]],
@@ -76,6 +77,9 @@ function toImportedItem(c, idx = 0) {
 }
 
 function parseTasteImport(text) {
+  // Same zero-leak membrane as the Import Sheet: the engine's own paste box and file drop land here, and its toast shows
+  // only the fixed LEAK_MESSAGE (never the payload).
+  assertSafePublicImport(text);
   const s = String(text ?? "").trim();
   const opts = { importedAt: new Date().toISOString() };
   let recs;

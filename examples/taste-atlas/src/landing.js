@@ -1,7 +1,8 @@
 // Taste Atlas landing: sign-in stack, importer hub, recent imports. Plain ES module, no dependencies.
 import { upsertBookmarks, listBookmarks, clearAll, exportJson, getSummary, cachedSummary } from "./bookmark-store.js";
 import { normalizeXExport } from "./taste-classifier.js";
-import { ingestFiles, ingestText, loadSample, summarizeResults, SERVER_IMPORTS, batchLine, LEAK_MESSAGE } from "./import-sheet.js";
+import { ingestFiles, ingestText, loadSample, summarizeResults, SERVER_IMPORTS, batchLine, LEAK_MESSAGE, isFollowsOnly, MAKERS_HREF, MAKERS_CTA, mountPastePreview } from "./import-sheet.js";
+import { countsLine } from "./taste-account.js";
 import { detectPrivateImport } from "./entities.js";
 import { roadmapConnectors } from "./connectors.js";
 import { TECHNIQUES } from "./taxonomy.js";
@@ -50,7 +51,10 @@ function initTheme() {
 }
 
 // ---------- status ----------
-function say(msg, kind = "") { const s = $("#status"); s.textContent = msg; s.className = `status ${kind}`; }
+function say(msg, kind = "", res = null) {
+  const s = $("#status"); s.textContent = msg; s.className = `status ${kind}`;
+  if (isFollowsOnly(res)) s.append(" ", Object.assign(document.createElement("a"), { id: "makers-cta", href: MAKERS_HREF, textContent: MAKERS_CTA }));
+}
 function note(msg, bad = false) { const n = $("#auth-note"); n.textContent = msg; n.className = `auth-note ${bad ? "bad" : ""}`; }
 
 async function api(path, opts) {
@@ -130,9 +134,13 @@ function renderConnectors() {
   if (x) $("#x-line").textContent = `Connected as ${x.handle ? `@${String(x.handle).replace(/^@/, "")}` : x.name ?? "X"}.`;
   $("#gh-connected").hidden = !gh; $("#gh-guest").hidden = Boolean(gh);
   if (gh) $("#gh-line").textContent = `Connected as ${gh.handle ?? gh.name ?? "GitHub"}.`;
+  // Google sign-in alone does not grant YouTube: import only once the read-only scope is authorized.
   const g = state.session?.connections?.google;
-  $("#yt-connected").hidden = !g; $("#yt-guest").hidden = Boolean(g);
-  if (g) $("#yt-line").textContent = `Connected as ${g.name ?? g.handle ?? "Google"}. Read-only YouTube access.`;
+  const ytReady = Boolean(g) && g.authorized !== false;
+  $("#yt-connected").hidden = !ytReady; $("#yt-guest").hidden = ytReady;
+  if (ytReady) $("#yt-line").textContent = `Connected as ${g.name ?? g.handle ?? "Google"}. Read-only YouTube access.`;
+  const ytBtn = $("#yt-connect");
+  if (ytBtn) ytBtn.textContent = g && !ytReady ? "Allow read-only YouTube access" : "Connect YouTube";
 }
 
 function connectYouTube() {
@@ -212,7 +220,7 @@ async function importYouTube(more) {
     if (!more) state.yt = { total: 0, next: null };
     state.yt.total += res.n; state.yt.next = res.next;
     $("#yt-pages").textContent = `${state.yt.total} channels followed`;
-    say(batchLine("youtube", res, state.yt.total), "good");
+    say(batchLine("youtube", res, state.yt.total), "good", res);
     await refresh();
   } catch { err.textContent = "Could not reach the import service."; err.hidden = false; }
   finally { btns.forEach((b) => (b.disabled = false)); $("#yt-more").hidden = !state.yt.next; }
@@ -234,7 +242,7 @@ async function readFiles(files, kind) {
     return;
   }
   const s = summarizeResults(await ingestFiles(files, { sourceApp: "browser" }));
-  say(s.message, s.ok ? "good" : "bad");
+  say(s.message, s.ok ? "good" : "bad", s);
   await refresh();
 }
 
@@ -274,14 +282,27 @@ function tile(b) {
   return li;
 }
 
+// Saves and follows are counted apart: a follows-only import must not read as "0 imported".
+function renderCounts(sum) {
+  const saved = sum?.saved ?? 0, follows = sum?.follows ?? 0;
+  $("#count-n").textContent = String(saved);
+  $("#count-f").textContent = String(follows);
+  $("#count-pill").title = countsLine(sum) + " on this device";
+  $("#count-pill").href = !saved && follows ? MAKERS_HREF : "/atlas";
+  return { saved, follows };
+}
+
 async function refresh() {
   const list = await listBookmarks();
-  $("#count-n").textContent = String(list.length);
+  const { saved, follows } = renderCounts(await getSummary());
   const strip = $("#strip");
   strip.replaceChildren(...list.slice(0, 24).map(tile));
-  $("#strip-empty").hidden = list.length > 0;
-  $("#clear").disabled = $("#export").disabled = list.length === 0;
-  const cta = $("#open-atlas"); cta.setAttribute("aria-disabled", String(list.length === 0));
+  $("#strip-empty").hidden = list.length > 0 || follows > 0;
+  $("#clear").disabled = $("#export").disabled = saved + follows === 0;
+  const cta = $("#open-atlas");
+  cta.setAttribute("aria-disabled", String(saved + follows === 0));
+  cta.href = !saved && follows ? MAKERS_HREF : "/atlas";
+  cta.textContent = !saved && follows ? "Open your makers in Radial Taste Atlas →" : "Open in Radial Taste Atlas →";
 }
 
 async function download() {
@@ -321,7 +342,7 @@ function handleQuery() {
 function init() {
   initTheme();
   initVideo();
-  $("#count-n").textContent = String(cachedSummary().total ?? 0);
+  renderCounts(cachedSummary());
 
   for (const b of $$(".prov")) b.addEventListener("click", () => startSignIn(b.dataset.provider));
   for (const b of $$("[data-provider].btn")) b.addEventListener("click", () => startSignIn(b.dataset.provider));
@@ -344,22 +365,24 @@ function init() {
   $("#b-leak").textContent = LEAK_MESSAGE;
   wireDrop($("#x-drop"), $("#x-file"), "x");
   wireDrop($("#b-drop"), $("#b-file"), "browser");
+  const pastePreview = mountPastePreview($("#b-text"));
   $("#b-paste").addEventListener("click", async () => {
-    const r = await ingestText($("#b-text").value, { sourceApp: "browser" });
-    say(r.message, r.ok ? "good" : "bad");
-    if (r.ok) { $("#b-text").value = ""; await refresh(); }
+    const r = await ingestText($("#b-text").value, { sourceApp: "browser", platform: pastePreview.platform() });
+    say(r.message, r.ok ? "good" : "bad", r);
+    if (r.ok) { $("#b-text").value = ""; pastePreview.reset(); await refresh(); }
   });
   $("#export").addEventListener("click", download);
-  $("#clear").addEventListener("click", async () => { if (!confirm("Remove every imported bookmark from this browser?")) return; await clearAll(); state.x = { pages: 0, total: 0, next: null, techs: {} }; state.yt = { total: 0, next: null }; renderXProgress(); $("#yt-pages").textContent = "0 channels followed"; say("Imports cleared."); await refresh(); });
+  $("#clear").addEventListener("click", async () => { if (!confirm("Remove every save and follow from this browser?")) return; await clearAll(); state.x = { pages: 0, total: 0, next: null, techs: {} }; state.yt = { total: 0, next: null }; renderXProgress(); $("#yt-pages").textContent = "0 channels followed"; say("Imports cleared."); await refresh(); });
   $("#roadmap").replaceChildren(...roadmapConnectors().map((c) => Object.assign(document.createElement("li"), { textContent: c.label, title: c.blurb })));
 
   handleQuery();
   refresh().then(() => getSummary().catch(() => {}));
-  addEventListener("taste:bookmarks-changed", (e) => { $("#count-n").textContent = String(e.detail?.total ?? 0); });
+  addEventListener("taste:bookmarks-changed", (e) => { renderCounts(e.detail); });
   addEventListener("taste:graph-changed", () => { refresh().catch(() => {}); });
   loadAuth().then(() => {
     if (state.pendingSetup && state.providers?.providers?.[state.pendingSetup]) openSetup(state.pendingSetup);
-    if (state.pendingYouTube && state.session?.connections?.google) importYouTube(false);
+    const g = state.session?.connections?.google;
+    if (state.pendingYouTube && g && g.authorized !== false) importYouTube(false);
   });
   // keep the theme in step when the atlas tab changes it
   addEventListener("storage", (e) => { if (e.key === THEME_KEY) try { const t = JSON.parse(e.newValue); if (t === "light" || t === "dark") applyTheme(t); } catch { /* ignore */ } });

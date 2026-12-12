@@ -40,14 +40,30 @@ export function platformOfHost(host) {
   return host ? "web" : null;
 }
 
-export const entityId = (platform, handle) => `${platform}:${String(handle).replace(/^@/, "").toLowerCase()}`;
-/** YouTube channel ids are "UC" + 22 chars; accept 10+ so trimmed fixtures still resolve to /channel/ URLs. */
-export const CHANNEL_ID_RE = /^UC[\w-]{10,}$/;
-export const profileUrl = (platform, handle) => {
-  const h = String(handle).replace(/^@/, "");
+/**
+ * YouTube channel ids are exactly "UC" + 22 chars of [A-Za-z0-9_-] and they are case-sensitive: two ids that differ
+ * only in case are two different channels. They are never lowercased. A YouTube `@handle` is a separate,
+ * case-insensitive alias in its own `youtube:@…` key space, and a display name is never a key.
+ */
+export const CHANNEL_ID_RE = /^UC[A-Za-z0-9_-]{22}$/;
+export const isChannelId = (s) => typeof s === "string" && CHANNEL_ID_RE.test(s);
+/** First exact-case channel id named by a /channel/UC… URL, or null. */
+export const channelIdFromUrl = (u) => String(u ?? "").match(/\/channel\/(UC[A-Za-z0-9_-]{22})(?![A-Za-z0-9_-])/)?.[1] ?? null;
+export const entityId = (platform, handle, opts = {}) => {
+  const raw = String(handle);
+  const h = raw.replace(/^@/, "");
+  if (platform === "youtube") {
+    if (!opts.alias && !raw.startsWith("@") && CHANNEL_ID_RE.test(h)) return `youtube:${h}`;
+    return `youtube:@${h.toLowerCase()}`;
+  }
+  return `${platform}:${h.toLowerCase()}`;
+};
+export const profileUrl = (platform, handle, opts = {}) => {
+  const raw = String(handle);
+  const h = raw.replace(/^@/, "");
   if (platform === "x") return `https://x.com/${h}`;
   if (platform === "github") return `https://github.com/${h}`;
-  if (platform === "youtube") return CHANNEL_ID_RE.test(h) ? `https://www.youtube.com/channel/${h}` : `https://www.youtube.com/@${h}`;
+  if (platform === "youtube") return !opts.alias && !raw.startsWith("@") && CHANNEL_ID_RE.test(h) ? `https://www.youtube.com/channel/${h}` : `https://www.youtube.com/@${h}`;
   if (platform === "web") return `https://${h}`;
   return null;
 };
@@ -70,9 +86,12 @@ export function makeEntity(e = {}) {
   if (!ENTITY_KINDS.includes(kind)) throw new Error(`entity kind must be one of ${ENTITY_KINDS.join("|")}`);
   if (!nonEmpty(e.platform)) throw new Error("entity needs a platform");
   if (!nonEmpty(e.handle)) throw new Error("entity needs a handle");
-  const handle = String(e.handle).replace(/^@/, "");
-  const out = { id: e.id ?? entityId(e.platform, handle), kind, platform: e.platform, handle, label: clean(e.label) || handle };
-  const url = e.url ?? profileUrl(e.platform, handle);
+  const raw = String(e.handle);
+  const handle = raw.replace(/^@/, "");
+  // A YouTube entity is a channel only when it carries a real channel id; anything else is an @handle alias.
+  const alias = e.platform === "youtube" && (e.alias === true || raw.startsWith("@") || !CHANNEL_ID_RE.test(handle));
+  const out = { id: e.id ?? entityId(e.platform, handle, { alias }), kind, platform: e.platform, handle, label: clean(e.label) || handle };
+  const url = e.url ?? profileUrl(e.platform, handle, { alias });
   if (url) out.url = url;
   out.unlinked = e.unlinked ?? true;
   return out;
@@ -178,7 +197,9 @@ export function attribute(b = {}) {
   if (platform === "youtube") {
     if (YT_VIDEO(u)) {
       // A video URL alone does not name its channel. Proof is the channel the platform returned alongside it.
-      const chId = b.channelId ?? b.channel?.id ?? null;
+      // Only a well-formed, exact-case channel id or a channel URL counts; a channel title is a label, never a key.
+      const rawId = b.channelId ?? b.channel?.id ?? null;
+      const chId = isChannelId(rawId) ? rawId : null;
       const chUrl = b.channelUrl ?? b.channel?.url ?? (chId ? profileUrl("youtube", chId) : null);
       if (!chId && !chUrl) return unattributed("video", "video-without-channel");
       const ch = channelEntity({ id: chId, url: chUrl, title: b.channelTitle ?? b.channel?.title ?? b.author });
@@ -197,9 +218,11 @@ export function attribute(b = {}) {
 
 function channelEntity({ id, url, title }) {
   const fromUrl = parseProfileRef(url ?? "");
-  const handle = id ?? (fromUrl?.platform === "youtube" ? fromUrl.handle : null);
+  const yt = fromUrl?.platform === "youtube" ? fromUrl : null;
+  const handle = (isChannelId(id) ? id : null) ?? yt?.handle ?? null;
   if (!handle) return null;
-  return makeEntity({ kind: "channel", platform: "youtube", handle, label: clean(title) || handle, url: url ?? profileUrl("youtube", handle) });
+  const alias = !isChannelId(handle) || Boolean(yt?.alias && !isChannelId(id));
+  return makeEntity({ kind: "channel", platform: "youtube", handle, alias, label: clean(title) || handle, url: url ?? profileUrl("youtube", handle, { alias }) });
 }
 
 // ---- follows: subscriptions and pasted handles ----------------------------------------------------------------------
@@ -212,24 +235,29 @@ export function followEdge(entity, { evidence_url, ts } = {}) {
  * github.com/owner, x.com/handle (twitter.com too). A bare `@handle` is ambiguous, so it needs `opts.platform` and is
  * never matched to another platform.
  */
+/** Valid bare handles per platform: a handle that cannot exist on the chosen platform stays unresolved. */
+const HANDLE_RE = { x: /^[A-Za-z0-9_]{1,15}$/, github: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, youtube: /^[A-Za-z0-9_.-]{3,30}$/ };
+
 export function parseProfileRef(s, opts = {}) {
   const t = String(s ?? "").trim().replace(/[),.;]+$/, "");
   if (!t) return null;
   const bare = t.match(/^@([A-Za-z0-9_.-]{1,64})$/);
   if (bare) {
     const platform = opts.platform ?? null;
-    if (!platform || !["x", "youtube", "github"].includes(platform)) return { platform: null, handle: bare[1], kind: null, url: null, ambiguous: true };
+    if (!platform || !HANDLE_RE[platform]?.test(bare[1])) return { platform: null, handle: bare[1], kind: null, url: null, ambiguous: true };
     const kind = platform === "youtube" ? "channel" : "person";
-    return { platform, handle: bare[1], kind, url: profileUrl(platform, bare[1]) };
+    const out = { platform, handle: bare[1], kind, url: profileUrl(platform, `@${bare[1]}`) };
+    if (platform === "youtube") out.alias = true;
+    return out;
   }
   const u = urlOf(/^https?:\/\//i.test(t) ? t : (/^(www\.)?(x|twitter|github|youtube)\.com\//i.test(t) ? `https://${t}` : ""));
   if (!u) return null;
   const host = hostOf(u.href);
   const parts = u.pathname.split("/").filter(Boolean);
   if (PLATFORM_HOSTS.youtube.includes(host)) {
-    if (parts[0]?.startsWith("@")) return { platform: "youtube", handle: parts[0].slice(1), kind: "channel", url: `https://www.youtube.com/${parts[0]}` };
-    if (parts[0] === "channel" && parts[1]) return { platform: "youtube", handle: parts[1], kind: "channel", url: `https://www.youtube.com/channel/${parts[1]}` };
-    if ((parts[0] === "c" || parts[0] === "user") && parts[1]) return { platform: "youtube", handle: parts[1], kind: "channel", url: `https://www.youtube.com/${parts[0]}/${parts[1]}` };
+    if (parts[0]?.startsWith("@") && parts[0].length > 1) return { platform: "youtube", handle: parts[0].slice(1), kind: "channel", url: `https://www.youtube.com/${parts[0]}`, alias: true };
+    if (parts[0] === "channel" && isChannelId(parts[1])) return { platform: "youtube", handle: parts[1], kind: "channel", url: `https://www.youtube.com/channel/${parts[1]}` };
+    if ((parts[0] === "c" || parts[0] === "user") && parts[1]) return { platform: "youtube", handle: parts[1], kind: "channel", url: `https://www.youtube.com/${parts[0]}/${parts[1]}`, alias: true };
     return null;
   }
   if (host === "github.com" && parts.length === 1 && !GH_RESERVED.has(parts[0].toLowerCase())) return { platform: "github", handle: parts[0], kind: "person", url: `https://github.com/${parts[0]}` };
@@ -255,7 +283,7 @@ export function parsePastedRefs(text, opts = {}) {
     const ref = parseProfileRef(tok, opts);
     if (ref?.ambiguous) { out.skipped.ambiguous++; continue; }
     if (ref) {
-      const e = makeEntity({ kind: ref.kind, platform: ref.platform, handle: ref.handle, label: ref.platform === "x" ? `@${ref.handle}` : ref.handle, url: ref.url });
+      const e = makeEntity({ kind: ref.kind, platform: ref.platform, handle: ref.handle, alias: ref.alias, label: ref.platform === "x" || ref.alias ? `@${ref.handle}` : ref.handle, url: ref.url });
       out.entities.push(e);
       out.edges.push(followEdge(e, { evidence_url: ref.url, ts }));
       continue;
@@ -302,8 +330,9 @@ export function parseTakeoutSubscriptions(text, opts = {}) {
   const entities = [], edges = [];
   for (const line of lines.slice(1)) {
     const [id, url, title] = splitCsvLine(line);
-    if (!id || !CHANNEL_ID_RE.test(id)) continue;
-    const chUrl = urlOf(url) ? url.replace(/^http:/, "https:") : profileUrl("youtube", id);
+    if (!isChannelId(id)) continue;
+    // The URL is evidence only when it names the same exact-case id; otherwise rebuild it from the id.
+    const chUrl = urlOf(url) && channelIdFromUrl(url) === id ? url.replace(/^http:/, "https:") : profileUrl("youtube", id);
     const e = makeEntity({ kind: "channel", platform: "youtube", handle: id, label: title || id, url: chUrl });
     entities.push(e);
     edges.push(followEdge(e, { evidence_url: chUrl, ts: opts.now }));
@@ -317,7 +346,7 @@ export function subscriptionsToGraph(items, opts = {}) {
   for (const it of Array.isArray(items) ? items : []) {
     const sn = it?.snippet ?? {};
     const id = sn.resourceId?.channelId ?? it?.channelId ?? null;
-    if (!id) continue;
+    if (!isChannelId(id)) continue;
     const url = profileUrl("youtube", id);
     const e = makeEntity({ kind: "channel", platform: "youtube", handle: id, label: sn.title ?? it?.title ?? id, url });
     entities.push(e);
@@ -383,6 +412,62 @@ const LEAK_PATTERNS = [
 ];
 export const LEAK_MESSAGE = "LinkedIn & relationship data stay local-only in Nexus";
 
+// Structural check: field NAMES, normalised ("Connected On", "connectedOn", "connected-on" → "connected_on"), at any depth,
+// including JSON that is itself stored as a string inside another value. Substring checks above catch obvious text; this
+// catches renamed casing and nesting.
+const normKey = (k) => String(k).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+const PRIVATE_KEY_EXACT = new Set([
+  J("connected", "_on"), J("linkedin", "_1st"), J("reach", "_private"), J("nexus", "_score"), J("people", "_ledger"), J("owed", "_queue"),
+  J("linkedin", "_dm_warm"), J("linkedin", "_org_bridges"), J("linkedin", "_connections"),
+]);
+const PRIVATE_KEY_PREFIX = [J("warm", "th"), J("out", "reach")];
+/** True when a field name is a private relationship field (warmth*, outreach*, connected_on, …). */
+export const isPrivateField = (k) => { const n = normKey(k); return PRIVATE_KEY_EXACT.has(n) || PRIVATE_KEY_PREFIX.some((p) => n === p || n.startsWith(`${p}_`) || n.startsWith(p)); };
+// LinkedIn export column sets: a header row (or a record) carrying these together is a LinkedIn export.
+const LI_COLUMN_SETS = [
+  ["first_name", "last_name", "email_address"],
+  ["first_name", "last_name", "company", "position"],
+  ["conversation_id", "conversation_title", "sender_profile_url"],
+];
+const hasLinkedInColumns = (keys) => { const set = new Set([...keys].map(normKey)); return LI_COLUMN_SETS.some((cols) => cols.every((c) => set.has(c))); };
+const looksJson = (t) => /^\s*[[{]/.test(t);
+
+function findPrivateStructure(value, depth = 0) {
+  if (depth > 12 || value == null) return null;
+  if (typeof value === "string") {
+    if (value.length > 1 && looksJson(value)) { try { return findPrivateStructure(JSON.parse(value), depth + 1); } catch { /* not JSON */ } }
+    return null;
+  }
+  if (Array.isArray(value)) { for (const v of value) { const r = findPrivateStructure(v, depth + 1); if (r) return r; } return null; }
+  if (typeof value === "object") {
+    const keys = Object.keys(value);
+    if (keys.some(isPrivateField)) return "relationship field";
+    if (hasLinkedInColumns(keys)) return "LinkedIn export";
+    for (const k of keys) { const r = findPrivateStructure(value[k], depth + 1); if (r) return r; }
+  }
+  return null;
+}
+function findPrivateCsvHeader(text) {
+  // Only the first few non-empty lines can be a header (LinkedIn puts a short "Notes:" preamble before it).
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 8);
+  for (const line of lines) {
+    if (!line.includes(",")) continue;
+    const cells = line.split(",").map((c) => c.replace(/^"|"$/g, "").trim()).filter(Boolean);
+    if (cells.some(isPrivateField)) return "relationship field";
+    if (hasLinkedInColumns(cells)) return "LinkedIn export";
+  }
+  return null;
+}
+
+/** Deep copy with every private relationship field removed, at any depth. Used before anything is serialised. */
+export function stripPrivateFields(value, depth = 0) {
+  if (depth > 32 || value == null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((v) => stripPrivateFields(v, depth + 1));
+  const out = {};
+  for (const [k, v] of Object.entries(value)) if (!isPrivateField(k)) out[k] = stripPrivateFields(v, depth + 1);
+  return out;
+}
+
 /** Returns a reason string when the input looks like relationship data that must stay local, else null. */
 export function detectPrivateImport(input, opts = {}) {
   const name = String(opts.name ?? "").toLowerCase();
@@ -394,14 +479,19 @@ export function detectPrivateImport(input, opts = {}) {
   if (typeof input === "string") text = input;
   else if (input && typeof input === "object") { try { text = JSON.stringify(input); } catch { text = ""; } }
   else return null;
+  const structural = findPrivateStructure(input) ?? (typeof input === "string" ? findPrivateCsvHeader(input) : null);
+  if (structural) return structural;
   const lower = text.toLowerCase();
-  for (const f of LEAK_FIELDS) if (lower.includes(f)) return `relationship field ${f.replace(/_.*/, "…")}`;
+  for (const f of LEAK_FIELDS) if (lower.includes(f)) return "relationship field";
   for (const f of LEAK_FILES) if (lower.includes(f)) return "local graph file";
   for (const re of LEAK_PATTERNS) if (re.test(text)) return "LinkedIn export";
   return null;
 }
 
-/** Throw if the input is LinkedIn / warmth / local-graph data. Every importer calls this first. */
+/**
+ * Throw if the input is LinkedIn / warmth / local-graph data. Every importer calls this first. The error carries a fixed
+ * message and a fixed category in `detail`; it never repeats any part of the payload.
+ */
 export function assertSafePublicImport(input, opts = {}) {
   const why = detectPrivateImport(input, opts);
   if (why) {

@@ -2,7 +2,7 @@
 // Project mode data: node scripts/project.mjs [--dry] → data/project.<id>.json per project in scripts/project.config.json.
 // Each screen of a product's user journey gets, from real sources only: its git history (commits on its code paths),
 // the colours, fonts and libraries in that code now, your asks and the sessions they came from (asks-raw + every
-// Hermes profile's state.db since), and the board pins, board notes and film ideas whose words name it. Every pin on
+// Hermes profile's state.db since), and the board pins and board notes whose words name it. Every pin on
 // the project's boards is kept; pins that name no screen land in the project's Board lane.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -64,7 +64,7 @@ export function loadAsks(file) {
 const boardOf = (home, id) => readJson(join(home, id, "board.json"));
 const refImage = (id, img) => (!img ? null : /^(https?:|\/)/.test(img) ? img : `/s/${id}/${img}`);
 
-export function build(cfg, { work, mission, asks, titles, home, now = Date.now() / 1000 }) {
+export function build(cfg, { work, asks, titles, home, now = Date.now() / 1000 }) {
   const win = cfg.windowDays ?? 60, since = `${win} days ago`, repos = work?.repos ?? {};
   const out = [];
   for (const p of cfg.projects) {
@@ -72,9 +72,8 @@ export function build(cfg, { work, mission, asks, titles, home, now = Date.now()
     const boards = p.boards.map((id) => ({ id, b: boardOf(home, id) })).filter((x) => x.b);
     const pins = boards.flatMap(({ id, b }) => b.refs.map((r) => ({ id: r.id, board: id, boardTitle: b.title, source: r.source, title: r.title ?? "", text: (r.text ?? "").slice(0, 400), url: r.url ?? null, image: refImage(id, r.image), t: r.t ? r.t / (r.t > 1e11 ? 1000 : 1) : null, screens: [] })));
     const notes = boards.flatMap(({ id, b }) => (b.notes ?? []).map((n) => ({ board: id, who: n.who, text: n.text, t: n.t ? n.t / (n.t > 1e11 ? 1000 : 1) : null })));
-    const scenes = new Map((mission?.scenes ?? []).map((s) => [s.id, s]));
     const screens = p.screens.map((s) => {
-      const re = matcher(s.keywords), scene = scenes.get(s.scene);
+      const re = matcher(s.keywords);
       const g = Object.entries(s.paths ?? {}).map(([rid, paths]) => {
         const path = repos[rid]?.path ? resolve(app, "scripts", tilde(repos[rid].path)) : null; // work.config paths are relative to scripts/
         return path && existsSync(path) ? { repo: rid, gh: repos[rid].gh, ...gitFacts(path, p.refs?.[rid] ?? "HEAD", paths, since) } : { repo: rid, missing: true };
@@ -83,14 +82,13 @@ export function build(cfg, { work, mission, asks, titles, home, now = Date.now()
       const hits = mine.filter((a) => re?.test(a.text)).map((a) => ({ ...a, score: density(a.text, re) })).sort((a, b) => b.score - a.score || b.t - a.t), sess = top(hits.map((a) => a.session), 6);
       for (const pin of pins) if (re?.test(`${pin.title} ${pin.text}`)) pin.screens.push(s.id);
       return { id: s.id, name: s.name, phase: s.phase, component: s.component, branch: !!s.branch, next: s.next ?? [], critic: s.critic ?? null, brief: s.brief ?? null,
-        shot: s.shot, takes: s.takes ?? [], frames: s.frames ?? [], scene: scene ? { id: scene.id, name: scene.name, state: scene.state, note: scene.note } : null,
+        shot: s.shot, takes: s.takes ?? [], frames: s.frames ?? [],
         code: g.map(({ repo, gh, missing, files, commits }) => ({ repo, gh, missing: !!missing, files: files ?? 0, commits: commits?.length ?? 0 })),
         commits: g.flatMap((x) => (x.commits ?? []).map((c) => ({ ...c, repo: x.repo, gh: x.gh }))).sort((a, b) => b.t - a.t).slice(0, 40),
         colors: merge("colors", 10), fonts: merge("fonts", 5), libs: merge("libs", 10),
         asks: hits.slice(0, 12).map((a) => ({ t: a.t, text: snippet(a.text, re), profile: a.profile })), asksTotal: hits.length,
         sessions: sess.map(([id, n]) => ({ id, n, title: titles.get(id) ?? null })),
-        notes: notes.filter((n) => re?.test(n.text)).map((n) => ({ ...n, text: snippet(n.text, re) })),
-        ideas: (mission?.ideas ?? []).filter((i) => re?.test(i.text)).map((i) => ({ text: i.text, kind: i.kind, stream: i.stream })) };
+        notes: notes.filter((n) => re?.test(n.text)).map((n) => ({ ...n, text: snippet(n.text, re) })) };
     });
     out.push({ id: p.id, title: p.title ?? null, frame: p.frame ?? null, critic: p.critic ?? null, generatedAt: Math.round(now), windowDays: win, phases: p.phases, screens, pins, boards: boards.map(({ id, b }) => ({ id, title: b.title, refs: b.refs.length })),
       asksTotal: mine.length, unpinned: pins.filter((x) => !x.screens.length).length });
@@ -103,11 +101,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Private overlays (data/*.local.json, never committed): extra projects, and the repos their screens read.
   cfg.projects.push(...(readJson(join(app, "data/project.config.local.json"))?.projects ?? []));
   wcfg.repos = { ...wcfg.repos, ...(readJson(join(app, "data/work.config.local.json"))?.repos ?? {}) };
-  const work = readJson(join(app, "data/work.atlas.json")) ?? { repos: wcfg.repos }, mission = readJson(join(app, "data/mission.json"));
+  const work = readJson(join(app, "data/work.atlas.json")) ?? { repos: wcfg.repos };
   const { asks, titles } = loadAsks(wcfg.sources?.asks);
   for (const r of Object.keys(wcfg.repos)) if (!work.repos[r]?.path) work.repos[r] = wcfg.repos[r];
   const home = process.env.TASTE_BOARD_HOME ?? join(homedir(), ".cache/taste-board");
-  const built = build(cfg, { work, mission, asks, titles, home });
+  const built = build(cfg, { work, asks, titles, home });
   if (!process.argv.includes("--dry")) writeFileSync(join(app, "data/projects.json"), JSON.stringify(built.map((p) => p.id)));
   for (const p of built) {
     if (!process.argv.includes("--dry")) writeFileSync(join(app, `data/project.${p.id}.json`), JSON.stringify(p));

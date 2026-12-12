@@ -52,9 +52,9 @@ const SAMPLE_STARS = [
   { owner: "rsms", ownerType: "User", repo: "inter", technique: "value-hierarchy", text: "The Inter typeface family." },
 ];
 const SAMPLE_CHANNELS = [
-  { id: "UCsampleTypeAndGrid01", title: "Type & Grid (sample)" },
-  { id: "UCsampleMotionNotes02", title: "Motion Notes (sample)" },
-  { id: "UCsampleColorStudy003", title: "Colour Study (sample)" },
+  { id: "UCsampleTypeAndGrid00001", title: "Type & Grid (sample)" },
+  { id: "UCsampleMotionNotes00002", title: "Motion Notes (sample)" },
+  { id: "UCsampleColorStudy000003", title: "Colour Study (sample)" },
 ];
 const SAMPLE_LINKS = [
   { url: "https://example.com/essays/proximity-over-borders", title: "Proximity over borders", technique: "proximity" },

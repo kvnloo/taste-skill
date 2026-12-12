@@ -1,4 +1,5 @@
-// GET /api/auth/providers -> which sign-in providers are configured. Never returns secrets.
+// GET /api/auth/providers -> which sign-in providers are configured (credentials exist) and which support import.
+// Whether a given connection was granted the import scope is `authorized` on /api/auth/session. Never returns secrets.
 import { PROVIDERS, PROVIDER_IDS, isConfigured, requestOrigin, callbackUrl, isLocalhost, sendJson } from "../_lib/auth.js";
 
 export default function handler(req, res) {
@@ -14,6 +15,7 @@ export default function handler(req, res) {
       envVars: [...p.env, ...(p.optionalEnv ?? []).map((k) => `${k} (optional)`)],
       scopes: p.scopes,
       supportsImport: Boolean(p.supportsImport),
+      importScope: p.importScope ?? null,
     };
   }
   sendJson(res, 200, { origin, sessionReady: Boolean(process.env.SESSION_SECRET) || isLocalhost(origin), providers });

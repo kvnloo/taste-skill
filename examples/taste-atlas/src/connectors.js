@@ -4,10 +4,15 @@
 //   kind "oauth"   - needs a signed-in account (served by /api/import/<id>)
 //   kind "file"    - parsed entirely in the browser from a dropped/pasted file
 //   kind "paste"   - parsed in the browser from pasted URLs / text
+//
+// OAuth capability contract (mirrors api/_lib/auth.js): `supportsImport` = an importer exists for the provider;
+// `importScope` = the scope a connection must have been granted (null = the sign-in token suffices). Whether the
+// deployment has credentials is `configured` on /api/auth/providers; whether a connection holds the scope is
+// `authorized` on /api/auth/session. Plain Google sign-in is never enough for YouTube.
 export const CONNECTORS = [
-  { id: "x", label: "X bookmarks", status: "live", kind: "oauth", provider: "x", endpoint: "/api/import/x", accepts: [".json", ".js"], blurb: "OAuth 2.0 import of your saved posts (first 200, resumable), with media and authors.", sample: true },
-  { id: "github", label: "GitHub stars", status: "live", kind: "oauth", provider: "github", endpoint: "/api/import/github", accepts: [], blurb: "Starred repositories as OpenGraph preview cards, classified by topic and language." },
-  { id: "youtube", label: "YouTube subscriptions", status: "live", kind: "oauth", provider: "google", endpoint: "/api/import/youtube", connect: "/api/auth/google/start?scope=youtube", accepts: [".csv"], modes: ["oauth", "takeout", "paste"], blurb: "Channels you follow: read-only Google sign-in, a Takeout subscriptions.csv, or pasted @handles." },
+  { id: "x", label: "X bookmarks", status: "live", kind: "oauth", provider: "x", supportsImport: true, importScope: "bookmark.read", endpoint: "/api/import/x", accepts: [".json", ".js"], blurb: "OAuth 2.0 import of your saved posts (first 200, resumable), with media and authors.", sample: true },
+  { id: "github", label: "GitHub stars", status: "live", kind: "oauth", provider: "github", supportsImport: true, importScope: null, endpoint: "/api/import/github", accepts: [], blurb: "Starred repositories as OpenGraph preview cards, classified by topic and language." },
+  { id: "youtube", label: "YouTube subscriptions", status: "live", kind: "oauth", provider: "google", supportsImport: true, importScope: "https://www.googleapis.com/auth/youtube.readonly", endpoint: "/api/import/youtube", connect: "/api/auth/google/start?scope=youtube", accepts: [".csv"], modes: ["oauth", "takeout", "paste"], blurb: "Channels you follow: read-only Google sign-in, a Takeout subscriptions.csv, or pasted @handles." },
   { id: "browser", label: "Browser bookmarks", status: "live", kind: "file", accepts: [".html", ".htm", ".json", ".txt"], blurb: "Drop a Chrome / Safari / Firefox / Edge bookmarks export. Parsed on your device." },
   { id: "urls", label: "Paste URLs & handles", status: "live", kind: "paste", accepts: [".txt"], blurb: "Paste links or profiles, one per line: x.com/handle, github.com/owner, youtube.com/@handle. Status links become X bookmarks." },
   { id: "arena", label: "Are.na", status: "roadmap", kind: "oauth", blurb: "Channels and blocks." },

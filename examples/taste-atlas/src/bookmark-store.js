@@ -5,7 +5,7 @@
 // Version 2 adds the entity.v1 graph next to the bookmarks: `entities`, `identities` and `edges`. Bookmarks still hold
 // what you saved; the graph holds who made it (proven `made_by`) and who you follow (subscriptions, pasted handles).
 // Existing v1 libraries are hydrated into the graph on first open, so nobody has to re-import.
-import { graphFromBookmarks, edgeKey } from "./entities.js";
+import { graphFromBookmarks, edgeKey, isChannelId, channelIdFromUrl, parseProfileRef, stripPrivateFields } from "./entities.js";
 
 const DB_NAME = "taste-atlas-bookmarks-v1";
 const DB_VERSION = 2;
@@ -20,12 +20,145 @@ const hasIDB = () => { try { return typeof indexedDB !== "undefined" && indexedD
 const lsGet = (k) => { try { return globalThis.localStorage?.getItem(k) ?? null; } catch { return null; } };
 const lsSet = (k, v) => { try { globalThis.localStorage?.setItem(k, v); return true; } catch { return false; } };
 
+// ---- YouTube exact-case migration ------------------------------------------------------------------------------------
+// Earlier builds lowercased every entity id, which folded case-distinct YouTube channel ids ("UCab…" vs "UCAb…") into one
+// key and broke /channel/ round-trips. `migrateGraphCase` repairs a stored graph without guessing:
+//   - a lowercased `youtube:uc…` entity gets its exact case back only when the evidence (its own URL, the proof URLs of
+//     its edges and identities, and the channel URL of the bookmarks it was derived from) names exactly one exact-case
+//     channel id with that spelling. No candidate, or two conflicting ones, leaves the record untouched;
+//   - a legacy YouTube entity whose URL is an /@handle, /c/ or /user/ address moves to the `youtube:@handle` alias space;
+//   - entities, identities, edges and bookmark refs are rewritten together, so no edge points at an id that is gone.
+// It is pure (inputs are not mutated) and idempotent: a second run reports zero changes.
+const LEGACY_UC = /^youtube:(uc[a-z0-9_-]{22})$/;
+const rekey = (rows, keyOf) => rows.map((r) => ("key" in r ? { ...r, key: keyOf(r) } : r));
+
+function planYoutubeRenames({ bookmarks, entities, identities, edges }) {
+  const renames = new Map();
+  const ids = new Set(entities.map((e) => e.id));
+  const bookmarkById = new Map(bookmarks.map((b) => [String(b.id), b]));
+  for (const e of entities) {
+    if (e?.platform !== "youtube" || typeof e.id !== "string") continue;
+    const suffix = e.id.slice("youtube:".length);
+    if (isChannelId(suffix) || suffix.startsWith("@")) continue; // already in the current key space
+    const lc = e.id.match(LEGACY_UC)?.[1];
+    if (lc) {
+      const evidence = [e.url];
+      for (const d of edges) if (d.src === e.id || d.dst === e.id) {
+        evidence.push(d.evidence_url);
+        const b = bookmarkById.get(String(d.src === e.id ? d.dst : d.src));
+        if (b) evidence.push(b.channelUrl, b.channel?.url);
+      }
+      for (const i of identities) if (i.entity_id === e.id) evidence.push(i.proof_url);
+      const found = new Set(evidence.map(channelIdFromUrl).filter((x) => x && x.toLowerCase() === lc));
+      if (found.size === 1) renames.set(e.id, { to: `youtube:${[...found][0]}`, handle: [...found][0] });
+      continue; // unrecoverable or ambiguous: preserved as is
+    }
+    const ref = e.url ? parseProfileRef(e.url) : null;
+    if (ref?.platform === "youtube" && ref.alias) {
+      const to = `youtube:@${ref.handle.toLowerCase()}`;
+      if (to !== e.id) renames.set(e.id, { to, handle: ref.handle });
+    }
+  }
+  // Two legacy records that would land on the same new id are only merged when they are the same exact-case channel
+  // id; alias collisions are ambiguous and stay put.
+  const byTarget = new Map();
+  for (const [from, r] of renames) byTarget.set(r.to, [...(byTarget.get(r.to) ?? []), from]);
+  for (const [to, froms] of byTarget) {
+    const alias = to.startsWith("youtube:@");
+    if (alias && (froms.length > 1 || ids.has(to))) for (const f of froms) renames.delete(f);
+  }
+  return renames;
+}
+
+export function migrateGraphCase({ bookmarks = [], entities = [], identities = [], edges = [] } = {}) {
+  const renames = planYoutubeRenames({ bookmarks, entities, identities, edges });
+  const changed = { entities: 0, identities: 0, edges: 0, bookmarks: 0 };
+  if (!renames.size) return { bookmarks, entities, identities, edges, changed, renamed: [] };
+  const mapId = (id) => renames.get(id)?.to ?? id;
+
+  const ent = new Map();
+  for (const e of entities) {
+    const r = renames.get(e.id);
+    const next = r ? { ...e, id: r.to, handle: r.handle, url: r.to.startsWith("youtube:@") ? e.url : `https://www.youtube.com/channel/${r.handle}` } : e;
+    if (r) changed.entities++;
+    const prev = ent.get(next.id);
+    ent.set(next.id, prev ? mergeEntity(prev, next) : next);
+  }
+  const idt = new Map();
+  for (const i of identities) {
+    const next = renames.has(i.entity_id) ? { ...i, entity_id: mapId(i.entity_id) } : i;
+    if (next !== i) changed.identities++;
+    const k = identityKey(next);
+    if (!idt.has(k)) idt.set(k, "key" in next ? { ...next, key: k } : next);
+  }
+  const edg = new Map();
+  for (const d of edges) {
+    const next = renames.has(d.src) || renames.has(d.dst) ? { ...d, src: mapId(d.src), dst: mapId(d.dst) } : d;
+    if (next !== d) changed.edges++;
+    const k = edgeKey(next);
+    if (!edg.has(k)) edg.set(k, "key" in next ? { ...next, key: k } : next);
+  }
+  const lcToExact = new Map([...renames.values()].filter((r) => isChannelId(r.handle)).map((r) => [r.handle.toLowerCase(), r.handle]));
+  const bms = bookmarks.map((b) => {
+    let next = b;
+    const fix = (k) => { if (typeof next[k] === "string" && renames.has(next[k])) next = { ...next, [k]: mapId(next[k]) }; };
+    fix("made_by"); fix("entity_id");
+    const exact = typeof b.channelId === "string" ? lcToExact.get(b.channelId.toLowerCase()) : null;
+    if (exact && b.channelId !== exact && !isChannelId(b.channelId)) next = { ...next, channelId: exact };
+    if (next !== b) changed.bookmarks++;
+    return next;
+  });
+  return { bookmarks: bms, entities: [...ent.values()], identities: [...idt.values()], edges: [...edg.values()], changed, renamed: [...renames].map(([from, r]) => ({ from, to: r.to })) };
+}
+
+/** Apply the migration to every IndexedDB store inside ONE readwrite transaction: all of it lands, or none of it. */
+function migrateIdb(db) {
+  const names = [STORE, ...GRAPH_STORES];
+  return new Promise((resolve) => {
+    let t;
+    try { t = db.transaction(names, "readwrite"); } catch { resolve(null); return; }
+    const got = {};
+    let pending = names.length;
+    let result = null;
+    const write = () => {
+      const m = migrateGraphCase({ bookmarks: got[STORE], entities: got.entities, identities: got.identities, edges: got.edges });
+      result = m;
+      if (!m.renamed.length && !m.changed.bookmarks) return;
+      const replace = (name, rows) => { const s = t.objectStore(name); s.clear(); for (const r of rows) s.put(r); };
+      replace(STORE, m.bookmarks);
+      replace("entities", m.entities);
+      replace("identities", rekey(m.identities, identityKey));
+      replace("edges", rekey(m.edges, edgeKey));
+    };
+    for (const name of names) {
+      const r = t.objectStore(name).getAll();
+      r.onsuccess = () => { got[name] = r.result ?? []; if (--pending === 0) { try { write(); } catch { try { t.abort(); } catch { /* already done */ } } } };
+    }
+    t.oncomplete = () => resolve(result);
+    t.onerror = () => resolve(null);
+    t.onabort = () => resolve(null);
+  });
+}
+
+let lsMigrated = false;
+function migrateLocal() {
+  if (lsMigrated) return;
+  lsMigrated = true;
+  const m = migrateGraphCase({ bookmarks: lsRead(), entities: lsList(LS_GRAPH.entities), identities: lsList(LS_GRAPH.identities), edges: lsList(LS_GRAPH.edges) });
+  if (!m.renamed.length && !m.changed.bookmarks) return;
+  // Write the graph first and the bookmarks last; each write is a whole-array replace of a value computed in one pass.
+  lsSet(LS_GRAPH.entities, JSON.stringify(m.entities));
+  lsSet(LS_GRAPH.identities, JSON.stringify(rekey(m.identities, identityKey)));
+  lsSet(LS_GRAPH.edges, JSON.stringify(rekey(m.edges, edgeKey)));
+  lsWrite(m.bookmarks);
+}
+
 let dbPromise = null;
 function openDb() {
-  if (!hasIDB()) return Promise.resolve(null);
+  if (!hasIDB()) { migrateLocal(); return Promise.resolve(null); }
   dbPromise ??= new Promise((resolve) => {
     let req;
-    try { req = indexedDB.open(DB_NAME, DB_VERSION); } catch { resolve(null); return; }
+    try { req = indexedDB.open(DB_NAME, DB_VERSION); } catch { migrateLocal(); resolve(null); return; }
     let upgradedFrom = null;
     req.onupgradeneeded = (ev) => {
       const db = req.result;
@@ -38,16 +171,18 @@ function openDb() {
       if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities", { keyPath: "key" });
       if (!db.objectStoreNames.contains("edges")) db.createObjectStore("edges", { keyPath: "key" }).createIndex("kind", "kind");
     };
-    req.onsuccess = () => {
+    req.onsuccess = async () => {
       const db = req.result;
       // Close politely if another tab upgrades later, instead of blocking it.
       try { db.onversionchange = () => { db.close(); dbPromise = null; }; } catch { /* ignore */ }
+      // Repair legacy lowercased YouTube ids before anyone reads the graph.
+      await migrateIdb(db).catch(() => null);
       resolve(db);
       // A v1 library opened for the first time as v2: derive the graph once, in the background.
       if (upgradedFrom != null && upgradedFrom > 0 && upgradedFrom < DB_VERSION) hydrateFromBookmarks().catch(() => {});
     };
-    req.onerror = () => resolve(null);
-    req.onblocked = () => resolve(null);
+    req.onerror = () => { migrateLocal(); resolve(null); };
+    req.onblocked = () => { migrateLocal(); resolve(null); };
   });
   return dbPromise;
 }
@@ -262,5 +397,7 @@ export async function getSummary() {
 export async function exportJson() {
   const items = await listBookmarks();
   const [entities, edges] = await Promise.all([listEntities(), listEdges()]);
-  return JSON.stringify({ app: "taste-atlas", version: 2, schema: "entity.v1", exportedAt: new Date().toISOString(), count: items.length, items, entities, edges }, null, 2);
+  // Defence in depth: private relationship fields can never reach an export, even if something wrote them to the store.
+  const out = stripPrivateFields({ app: "taste-atlas", version: 2, schema: "entity.v1", exportedAt: new Date().toISOString(), count: items.length, items, entities, edges });
+  return JSON.stringify(out, null, 2);
 }

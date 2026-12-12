@@ -12,8 +12,8 @@ const auth = await import("../api/_lib/auth.js");
 const yt = await import("../api/import/youtube.js");
 const ytHandler = yt.default;
 const E = await import("../src/entities.js");
-const { groupMakers, classifyUnplaced, whyUnplaced, LENS_SOURCES } = await import("../src/makers-lens.js");
-const { sniffImport, ingestText, loadSample, ingestFiles, summarizeResults } = await import("../src/import-sheet.js");
+const { groupMakers, filterMakers, classifyUnplaced, whyUnplaced, LENS_SOURCES } = await import("../src/makers-lens.js");
+const { sniffImport, ingestText, loadSample, ingestFiles, summarizeResults, isFollowsOnly, MAKERS_HREF, previewPaste } = await import("../src/import-sheet.js");
 const { multiSourceSample, sampleBookmarks } = await import("../src/sample-bookmarks.js");
 const { toEntityV1 } = await import("./entities.mjs");
 
@@ -39,7 +39,7 @@ function sessionReq(connections, body = {}) {
 }
 const jsonResp = (status, body) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => body });
 const googleConn = { user: { id: "g1", name: "G" }, accessToken: "AT-google-secret", expiresAt: Date.now() + 3_600_000 };
-const sub = (i) => ({ snippet: { title: `Channel ${i}`, publishedAt: "2026-01-01T00:00:00Z", resourceId: { kind: "youtube#channel", channelId: `UC${String(i).padStart(12, "0")}xyzAB` } } });
+const sub = (i) => ({ snippet: { title: `Channel ${i}`, publishedAt: "2026-01-01T00:00:00Z", resourceId: { kind: "youtube#channel", channelId: `UC${String(i).padStart(17, "0")}xyzAB` } } });
 const subsPage = (from, n, next, total = 999) => ({ items: Array.from({ length: n }, (_, k) => sub(from + k)), nextPageToken: next, pageInfo: { totalResults: total } });
 
 function memStore() {
@@ -77,7 +77,7 @@ test("attribution only from platform proof; unproven records carry a reason and 
   assert.ok(repo.edges.some((e) => e.kind === "made_by" && e.dst === "github:ada"));
   assert.equal(E.attribute({ id: "n1", url: null }).reason, "no-proof-url");
   assert.equal(E.attribute({ id: "v1", url: "https://www.youtube.com/watch?v=abc", sourceApp: "youtube" }).reason, "video-without-channel");
-  assert.equal(E.attribute({ id: "v2", url: "https://www.youtube.com/watch?v=abc", sourceApp: "youtube", channelId: "UCabcdefghijkl", channelTitle: "C" }).reason, null);
+  assert.equal(E.attribute({ id: "v2", url: "https://www.youtube.com/watch?v=abc", sourceApp: "youtube", channelId: "UCabcdefghijklmnopqrstuv", channelTitle: "C" }).reason, null);
   for (const code of Object.keys(E.WHY)) assert.ok(E.whyText(code).length > 20);
   assert.match(E.whyText("never-seen"), /stays unplaced/);
 });
@@ -187,7 +187,7 @@ test("YouTube import maps upstream failures and keeps partial results", async ()
 });
 
 // ---- Takeout + pasted profiles ----------------------------------------------------------------------------------------
-const TAKEOUT = "﻿Channel Id,Channel Url,Channel Title\nUCabcdefghijklmno,http://www.youtube.com/channel/UCabcdefghijklmno,\"Motion, Notes\"\nUCzyxwvutsrqponml,http://www.youtube.com/channel/UCzyxwvutsrqponml,Type Lab\nbadrow,,Nope\n";
+const TAKEOUT = "﻿Channel Id,Channel Url,Channel Title\nUCabcdefghijklmnopqrstuv,http://www.youtube.com/channel/UCabcdefghijklmnopqrstuv,\"Motion, Notes\"\nUCzyxwvutsrqponmlkjihgfe,http://www.youtube.com/channel/UCzyxwvutsrqponmlkjihgfe,Type Lab\nbadrow,,Nope\n";
 
 test("Takeout subscriptions.csv becomes followed channels (https, quoted titles, junk rows skipped)", async () => {
   assert.ok(E.isTakeoutSubscriptions(TAKEOUT));
@@ -203,6 +203,15 @@ test("Takeout subscriptions.csv becomes followed channels (https, quoted titles,
   assert.deepEqual([r.ok, r.kind, r.entities, r.follows], [true, "takeout", 2, 2]);
   assert.equal(store.s.graphs.length, 1);
   assert.equal(store.s.bookmarks.length, 0);
+  // Follows-only success points at the Makers lens instead of an empty atlas.
+  assert.equal(isFollowsOnly(r), true);
+  const sum = summarizeResults([r]);
+  assert.deepEqual([sum.ok, sum.bookmarks, sum.follows, isFollowsOnly(sum)], [true, 0, 2, true]);
+  assert.equal(MAKERS_HREF, "/atlas?lens=makers");
+  assert.equal(isFollowsOnly({ ok: true, bookmarks: 3, follows: 2 }), false);
+  assert.equal(isFollowsOnly({ ok: false, follows: 2 }), false);
+  assert.equal(isFollowsOnly({ ok: true, n: 4, follows: true }), true, "YouTube subscription batches are follows");
+  assert.equal(isFollowsOnly({ ok: true, n: 0, follows: true }), false);
 
   const other = await ingestText("a,b,c\n1,2,3\n", { store: memStore(), name: "other.csv" });
   assert.deepEqual([other.ok, other.kind], [false, "csv-unsupported"]);
@@ -211,7 +220,7 @@ test("Takeout subscriptions.csv becomes followed channels (https, quoted titles,
 test("profile refs: URLs become follows, bare @handles are never guessed", () => {
   assert.deepEqual(E.parseProfileRef("https://github.com/ada"), { platform: "github", handle: "ada", kind: "person", url: "https://github.com/ada" });
   assert.equal(E.parseProfileRef("youtube.com/@typelab").platform, "youtube");
-  assert.equal(E.parseProfileRef("https://www.youtube.com/channel/UCabcdefghijklmno").handle, "UCabcdefghijklmno");
+  assert.equal(E.parseProfileRef("https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv").handle, "UCabcdefghijklmnopqrstuv");
   assert.equal(E.parseProfileRef("https://twitter.com/craftnotes").url, "https://x.com/craftnotes");
   assert.equal(E.parseProfileRef("https://github.com/topics"), null);
   assert.equal(E.parseProfileRef("https://x.com/home"), null);
@@ -237,6 +246,40 @@ test("pasting into the Import Sheet stores follows and saves separately", async 
   assert.equal(bare.ok, false);
   assert.match(bare.message, /ambiguous/);
   assert.equal((await ingestText("   ", { store: memStore() })).kind, "empty");
+});
+
+test("bare @handle picker: preview separates declared follows, links and unresolved handles", () => {
+  const txt = "https://github.com/ada @grace https://example.com/essay @bad.handle! @typelab";
+  const p0 = previewPaste(txt);
+  assert.equal(p0.kind, "refs");
+  assert.deepEqual(p0.declared.map((r) => r.url), ["https://github.com/ada"]);
+  assert.deepEqual(p0.links, ["https://example.com/essay"]);
+  assert.deepEqual(p0.unresolved, ["grace", "bad.handle!", "typelab"]);
+  assert.equal(p0.resolved.length, 0);
+  const gh = previewPaste(txt, { platform: "github" });
+  assert.deepEqual(gh.resolved.map((r) => r.url), ["https://github.com/grace", "https://github.com/typelab"]);
+  assert.deepEqual(gh.unresolved, ["bad.handle!"]);
+  // A handle that cannot exist on the chosen platform stays unresolved (X handles have no dots, max 15 chars).
+  assert.equal(E.parseProfileRef("@a.b", { platform: "x" }).ambiguous, true);
+  assert.equal(E.parseProfileRef("@a.b", { platform: "youtube" }).url, "https://www.youtube.com/@a.b");
+  // Generic CSV and private exports never reach the preview rows.
+  assert.equal(previewPaste("a,b,c\n1,2,3\n").kind, "csv-unsupported");
+  const priv = previewPaste(LI_CSV);
+  assert.equal(priv.kind, "private");
+  assert.equal(priv.declared.length + priv.links.length + priv.unresolved.length, 0);
+});
+
+test("bare @handle picker: ingestText with a platform follows the handles, without one it skips them", async () => {
+  const store = memStore();
+  const r = await ingestText("@ada @grace https://x.com/craftnotes", { store, platform: "x", now: NOW_ISO });
+  assert.equal(r.ok, true);
+  assert.deepEqual([r.follows, r.bookmarks, r.skipped], [3, 0, 0]);
+  assert.ok(store.s.graphs.flatMap((g) => g.entities).some((e) => e.id === "x:ada"));
+  const none = await ingestText("@ada @grace", { store: memStore(), now: NOW_ISO });
+  assert.deepEqual([none.ok, none.skipped], [false, 2]);
+  assert.match(none.message, /pick X, YouTube or GitHub/);
+  assert.equal((await ingestText("@ada", { store: memStore(), platform: "linkedin" })).ok, false);
+  assert.equal((await ingestText("a,b,c\n1,2,3\n", { store: memStore(), platform: "x" })).kind, "csv-unsupported");
 });
 
 // ---- multi-source sample + Makers lens --------------------------------------------------------------------------------
@@ -268,10 +311,48 @@ test("Makers lens groups by proven maker across sources and explains every Unpla
   assert.ok(ghOnly.makers.length > 0 && ghOnly.makers.every((m) => m.source === "github"));
   assert.equal(ghOnly.counts.unplaced, 0);
 
-  // Legacy sample X rows have no status URL, so nothing is credited by guesswork.
+  // Exact invariants of the default demo (loadSample → multiSourceSample): 22 saves, 21 makers, and 23 lens cards
+  // (21 maker cards + 2 Unplaced cards). A change here is a product change, not drift.
+  assert.equal(s.bookmarks.length, 22);
+  assert.equal(all.counts.total, 22);
+  assert.equal(all.makers.length, 21);
+  assert.equal(all.counts.makers, 21);
+  assert.equal(all.makers.length + all.unplaced.length, 23);
+  assert.equal(all.counts.followed, 3);
+
+  // Legacy sample X rows have no status URL, so nothing is credited by guesswork: 100% Unplaced, never the default demo.
   const legacy = sampleBookmarks();
+  assert.ok(legacy.length > 0);
   assert.ok(legacy.every((b) => classifyUnplaced(b) === "no-proof-url"));
+  const lg = groupMakers({ bookmarks: legacy, entities: [], edges: [] });
+  assert.deepEqual([lg.makers.length, lg.counts.unplaced, lg.counts.unplacedPct], [0, legacy.length, 100]);
   assert.equal(classifyUnplaced(null), "no-proof-url");
+});
+
+test("Makers lens shares the atlas search: name/platform keeps the maker, title narrows its work", () => {
+  const s = multiSourceSample({ importedAt: NOW_ISO });
+  const all = groupMakers({ bookmarks: s.bookmarks, entities: s.graph.entities, edges: s.graph.edges });
+  assert.equal(filterMakers(all, ""), all);
+  assert.equal(filterMakers(all, "   "), all);
+
+  const m = all.makers.find((x) => x.artifacts.length > 0);
+  const byName = filterMakers(all, m.label.toUpperCase());
+  const hit = byName.makers.find((x) => x.id === m.id);
+  assert.ok(hit, "case-insensitive maker-name match");
+  assert.equal(hit.artifacts.length, m.artifacts.length, "a matching maker keeps all of its work");
+
+  const yt = filterMakers(all, "youtube");
+  assert.ok(yt.makers.length > 0 && yt.makers.every((x) => x.platform === "youtube" || x.artifacts.length > 0));
+
+  const t = m.artifacts[0].title;
+  const byTitle = filterMakers(all, t);
+  assert.ok(byTitle.makers.every((x) => x.artifacts.length > 0));
+  assert.ok(byTitle.makers.some((x) => x.artifacts.some((a) => a.title === t)));
+
+  const none = filterMakers(all, "zz-no-such-maker-zz");
+  assert.deepEqual([none.makers.length, none.unplaced.length], [0, 0]);
+  assert.equal(none.counts, all.counts, "counts describe the whole lens, not the search");
+  assert.equal(all.makers.length, 21, "filtering never mutates the source view");
 });
 
 // ---- toEntityV1 bridge ------------------------------------------------------------------------------------------------

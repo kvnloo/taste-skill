@@ -214,6 +214,45 @@ test("connectionFromTokens computes expiry and refreshConnection rotates tokens"
   await assert.rejects(auth.refreshConnection(auth.PROVIDERS.x, { accessToken: "x" }, {}, null, NOW), (e) => e.code === "token_expired");
 });
 
+test("capability contract: Google/X/GitHub support import; authorized = import scope granted", async () => {
+  for (const id of ["google", "x", "github"]) assert.equal(auth.PROVIDERS[id].supportsImport, true, id);
+  assert.equal(auth.PROVIDERS.apple.supportsImport, false);
+  assert.equal(auth.YOUTUBE_SCOPE, "https://www.googleapis.com/auth/youtube.readonly");
+  const g = (scope) => ({ user: { handle: "kev@example.test" }, accessToken: "g-secret", scope });
+  const pub = auth.publicSession({ v: 1, connections: {
+    google: g("openid email profile"),
+    x: xConn({ scope: "tweet.read users.read offline.access" }),
+    github: { user: { handle: "@g" }, accessToken: "gh-secret", scope: "read:user" },
+  } });
+  assert.equal(pub.connections.google.supportsImport, true);
+  assert.equal(pub.connections.google.authorized, false, "plain Google sign-in never authorizes YouTube import");
+  assert.equal(pub.connections.x.authorized, false, "X without bookmark.read is not authorized");
+  assert.equal(pub.connections.github.authorized, true, "GitHub stars need only the sign-in token");
+  const ok = auth.publicSession({ v: 1, connections: { google: g(`openid email ${auth.YOUTUBE_SCOPE}`), x: xConn({ scope: "tweet.read bookmark.read" }) } });
+  assert.equal(ok.connections.google.authorized, true);
+  assert.equal(ok.connections.x.authorized, true);
+  assert.equal(auth.importAuthorized("google", { scope: `${auth.YOUTUBE_SCOPE}.extra` }), false, "scope match is exact, not a prefix");
+  assert.equal(auth.importAuthorized("apple", { scope: "name email" }), false);
+  assert.equal(auth.importAuthorized("google", null), false);
+  // The browser registry mirrors the server contract.
+  const { getConnector } = await import("../src/connectors.js");
+  for (const [cid, pid] of [["youtube", "google"], ["x", "x"], ["github", "github"]]) {
+    const c = getConnector(cid);
+    assert.equal(c.provider, pid);
+    assert.equal(c.supportsImport, true);
+    assert.equal(c.importScope, auth.PROVIDERS[pid].importScope, cid);
+  }
+  // Sheet state machine: unconfigured -> connect -> needs-scope -> authorized.
+  const { connectorCapability } = await import("../src/import-sheet.js");
+  const providers = { google: { configured: false } };
+  assert.equal(connectorCapability("google", providers, null), "unconfigured");
+  assert.equal(connectorCapability("google", { google: { configured: true } }, null), "connect");
+  assert.equal(connectorCapability("google", null, null), "connect", "providers endpoint unavailable falls back to connect");
+  assert.equal(connectorCapability("google", providers, pub), "needs-scope");
+  assert.equal(connectorCapability("google", providers, ok), "authorized");
+  assert.equal(connectorCapability("github", providers, pub), "authorized");
+});
+
 // ---- /api/auth/providers ----------------------------------------------------------------------------------------------
 test("providers handler reports configured flags + callback URLs and never returns secrets", () => {
   const saved = { ...process.env };
@@ -228,6 +267,9 @@ test("providers handler reports configured flags + callback URLs and never retur
     assert.equal(out.providers.github.configured, true);
     assert.equal(out.providers.x.configured, false);
     assert.equal(out.providers.apple.configured, false);
+    assert.equal(out.providers.google.configured, false, "configured means credentials exist");
+    for (const id of ["google", "x", "github"]) assert.equal(out.providers[id].supportsImport, true, id);
+    assert.equal(out.providers.google.importScope, auth.YOUTUBE_SCOPE);
     assert.equal(out.providers.x.callbackUrl, "https://taste.example.test/api/auth/x/callback");
     assert.deepEqual(Object.keys(out.providers).sort(), ["apple", "github", "google", "x"]);
     assert.ok(out.providers.x.envVars.includes("X_CLIENT_ID"));

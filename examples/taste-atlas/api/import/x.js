@@ -76,7 +76,7 @@ export default async function handler(req, res, deps = {}) {
       const detail = json?.detail || json?.title || `X API ${r.status}`;
       const status = r.status === 402 || json?.title === "CreditsDepleted" ? 402 : r.status;
       const map = { 402: ["X_CREDITS_REQUIRED", "The X API needs credits/paid access for bookmarks."], 403: ["X_SCOPE_MISSING", "Reconnect X and allow bookmark access (bookmark.read)."], 429: ["X_RATE_LIMITED", "X rate-limited this request. Try again in a few minutes."], 401: ["X_TOKEN_EXPIRED", "Your X session expired. Reconnect X."] };
-      const [code, message] = map[status] ?? ["X_API_ERROR", detail];
+      const [code, message] = map[status] ?? ["X_API_ERROR", `X API error (${r.status}).`];
       // return what we already have on a mid-run failure
       if (items.length) { stoppedOn = code; break; }
       return finish(res, req, session, refreshed, status in map ? status : 502, { ok: false, error: code, message, detail });

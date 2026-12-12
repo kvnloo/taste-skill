@@ -17,10 +17,9 @@ const np = b.newPage.bind(b); b.newPage = async (...a) => { const q = await np(.
 if (process.env.LENS) {
   const base = process.env.BASE ?? "http://127.0.0.1:8789", bad = [];
   const q = await b.newPage({ viewport: { width: 1440, height: 900 } }); q.on("pageerror", (e) => errs.push(String(e)));
-  await q.goto(`${base}/`); await q.evaluate(() => (localStorage.removeItem("taste:loose"), localStorage.removeItem("taste:hidden2"))); await q.reload();
+  await q.goto(`${base}/`); await q.evaluate(() => (localStorage.removeItem("taste:hidden2"))); await q.reload();
   await q.waitForFunction(() => window.__atlas?.lens, null, { timeout: 30000 });
-  const root = await q.evaluate(() => ({ shown: window.__atlas.bm.tilesShown(), loose: document.querySelector(".layers [data-loose]")?.className }));
-  if (root.loose !== "") bad.push("overview shows unsorted layers: " + JSON.stringify(root));
+  const root = await q.evaluate(() => ({ shown: window.__atlas.bm.tilesShown() }));
   await q.screenshot({ path: `${out}/lens-root.png` });
   await q.goto(`${base}/#project:glide`); await q.reload(); await q.waitForFunction(() => document.querySelectorAll(".ln h4").length, null, { timeout: 30000 });
   const lens = await q.evaluate(() => ({ kind: document.querySelector(".shelf header small")?.innerText, secs: [...document.querySelectorAll(".ln h4")].map((h) => h.firstChild.textContent.trim()), lit: document.querySelectorAll(".node.on").length, body: document.body.classList.contains("lens") }));
@@ -94,7 +93,7 @@ if (process.env.ONBOARD) {
     if (after.drop < Math.min(vp.width, 1180) * 0.8) bad.push(`${name}: drop zone ${after.drop}px wide`);
     await q.screenshot({ path: `${out}/${name}.png`, fullPage: true });
     const want = after.on;
-    await q.goto(`${base}/?theme=dark`); await q.evaluate(() => localStorage.setItem("taste:loose", "1")); await q.reload(); await q.waitForFunction(() => window.__atlas?.bm, null, { timeout: 30000 }).catch(() => bad.push(`${name}: atlas never mounted the imported layers`));
+    await q.goto(`${base}/?theme=dark`); await q.reload(); await q.waitForFunction(() => window.__atlas?.bm, null, { timeout: 30000 }).catch(() => bad.push(`${name}: atlas never mounted the imported layers`));
     const layers = await q.evaluate(() => [...document.querySelectorAll(".layers [data-layer]")].map((x) => x.dataset.layer));
     const map = { x: "saved", web: "web" };
     for (const s of want) if (map[s] && !layers.includes(map[s])) bad.push(`${name}: layer ${map[s]} missing from the Layers bar (${layers})`);
@@ -129,7 +128,7 @@ if (process.env.LAYERS) {
   const base = process.env.BASE ?? "http://127.0.0.1:8789", bad = [];
   for (const [name, vp] of [["layers-desk", { width: 1440, height: 900 }], ["layers-phone", { width: 390, height: 844 }]]) {
     const q = await b.newPage({ viewport: vp }); q.on("pageerror", (e) => errs.push(String(e))); q.on("console", (m) => m.type() === "error" && errs.push(m.text()));
-    await q.goto(`${base}/?theme=dark`); await q.evaluate(() => (localStorage.setItem("taste:hidden2", "[]"), localStorage.setItem("taste:loose", "1"))); await q.reload();
+    await q.goto(`${base}/?theme=dark`); await q.evaluate(() => (localStorage.setItem("taste:hidden2", "[]"))); await q.reload();
     await q.waitForFunction(() => window.__atlas?.bm, null, { timeout: 30000 }); await q.waitForTimeout(2500);
     await q.screenshot({ path: `${out}/${name}.png` });
     const r0 = await q.evaluate(() => ({ bar: [...document.querySelectorAll(".layers button")].map((x) => x.dataset.layer), tiles: window.__atlas.bm.tilesShown() }));
@@ -145,7 +144,7 @@ if (process.env.LAYERS) {
     await q.evaluate(() => window.__atlas.go("root")); await q.waitForTimeout(1200);
     await q.screenshot({ path: `${out}/${name}-hidden.png` });
     const rects = await q.evaluate(() => Object.fromEntries([".layers", ".legend", ".shelf", "#card", ".search"].map((s) => { const e = document.querySelector(s), r = e?.getBoundingClientRect(); return [s, r && getComputedStyle(e).display !== "none" ? [r.left, r.top, r.right, r.bottom].map(Math.round) : null]; })));
-    await q.evaluate(() => (localStorage.setItem("taste:hidden2", "[]"), localStorage.setItem("taste:loose", "1")));
+    await q.evaluate(() => (localStorage.setItem("taste:hidden2", "[]")));
     console.log(name, JSON.stringify({ ...r0, hit, shelf, hiddenTiles: t1, rects }));
     for (const l of ["saved", "youtube", "github"]) if (!r0.bar.includes(l)) bad.push(`${name}: no ${l} layer toggle`);
     const sr = rects[".search"]; if (!sr || sr[2] - sr[0] < 120) bad.push(`${name}: search box ${sr ? sr[2] - sr[0] : 0}px wide`);
@@ -166,7 +165,7 @@ if (process.env.WORK) {
   const centre = (q, id) => q.evaluate((id) => window.__atlas.work.screen(id), id);
   const clickNode = async (q, id, dy = 0) => { const c = await centre(q, id); await q.mouse.click(c.x, c.y + dy * c.r); await q.waitForTimeout(1300); };
   const pg = async (vp, theme) => { const q = await b.newPage(vp); q.on("pageerror", (e) => errs.push(String(e))); q.on("console", (m) => m.type() === "error" && errs.push(m.text()));
-    await q.goto(`${base}/?theme=${theme}`); await q.evaluate(() => (localStorage.setItem("taste:hidden2", "[]"), localStorage.setItem("taste:loose", "1"))); await q.reload(); await ready(q); return q; };
+    await q.goto(`${base}/?theme=${theme}`); await q.evaluate(() => (localStorage.setItem("taste:hidden2", "[]"))); await q.reload(); await ready(q); return q; };
   const onScreen = (q) => q.evaluate(() => { const w = window.__atlas.work; return w.data.products.filter((p) => { const s = w.screen(p.id); return s.x > 0 && s.x < innerWidth && s.y > 0 && s.y < innerHeight && s.r > 8; }).length; });
   const q = await pg({ viewport: { width: 1440, height: 900 } }, "dark");
   await q.evaluate(() => window.__atlas.work.focus(null)); await q.waitForTimeout(1300);

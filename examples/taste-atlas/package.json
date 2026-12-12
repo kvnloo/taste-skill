@@ -10,6 +10,6 @@
     "check:privacy": "node scripts/check-zero-leak.mjs"
   },
   "dependencies": {
-    "atlas-engine": "github:kvnloo/radial-atlas#ab572cec377849b66b13d8e81eba278b824b9bea"
+    "atlas-engine": "github:kvnloo/radial-atlas#1f5acb3271ca4812a6140e06520eda5bdc8c28a3"
   }
 }

@@ -1,7 +1,8 @@
 // Taste Atlas landing: sign-in stack, importer hub, recent imports. Plain ES module, no dependencies.
 import { upsertBookmarks, listBookmarks, clearAll, exportJson, getSummary, cachedSummary } from "./bookmark-store.js";
-import { sampleBookmarks } from "./sample-bookmarks.js";
-import { normalizeXExport, parseUrlOrJsonInput } from "./taste-classifier.js";
+import { normalizeXExport } from "./taste-classifier.js";
+import { ingestFiles, ingestText, loadSample, summarizeResults, SERVER_IMPORTS, batchLine, LEAK_MESSAGE } from "./import-sheet.js";
+import { detectPrivateImport } from "./entities.js";
 import { roadmapConnectors } from "./connectors.js";
 import { TECHNIQUES } from "./taxonomy.js";
 
@@ -30,7 +31,7 @@ const IMPORT_ERRORS = {
   X_CREDITS_REQUIRED: "The X API needs paid access or credits for bookmarks. Drop an export file or try the samples instead.",
 };
 
-const state = { providers: null, session: null, setup: null, x: { pages: 0, total: 0, next: null, techs: {} }, gh: { total: 0, next: null } };
+const state = { providers: null, session: null, setup: null, x: { pages: 0, total: 0, next: null, techs: {} }, gh: { total: 0, next: null }, yt: { total: 0, next: null } };
 
 // ---------- theme ----------
 function applyTheme(t) {
@@ -129,6 +130,16 @@ function renderConnectors() {
   if (x) $("#x-line").textContent = `Connected as ${x.handle ? `@${String(x.handle).replace(/^@/, "")}` : x.name ?? "X"}.`;
   $("#gh-connected").hidden = !gh; $("#gh-guest").hidden = Boolean(gh);
   if (gh) $("#gh-line").textContent = `Connected as ${gh.handle ?? gh.name ?? "GitHub"}.`;
+  const g = state.session?.connections?.google;
+  $("#yt-connected").hidden = !g; $("#yt-guest").hidden = Boolean(g);
+  if (g) $("#yt-line").textContent = `Connected as ${g.name ?? g.handle ?? "Google"}. Read-only YouTube access.`;
+}
+
+function connectYouTube() {
+  const cfg = state.providers?.providers?.google;
+  if (!cfg) { say("YouTube sign-in is not available in this preview. Drop a Takeout subscriptions.csv instead.", "bad"); return; }
+  if (!cfg.configured) { openSetup("google"); return; }
+  location.assign(SERVER_IMPORTS.youtube.connect);
 }
 
 // ---------- importing ----------
@@ -186,15 +197,45 @@ async function importGitHub(more) {
   finally { btns.forEach((b) => (b.disabled = false)); $("#gh-more").hidden = !state.gh.next; }
 }
 
+async function importYouTube(more) {
+  const err = $("#yt-err"); err.hidden = true;
+  const btns = [$("#yt-load"), $("#yt-more")]; btns.forEach((b) => (b.disabled = true));
+  say("Fetching YouTube subscriptions…");
+  try {
+    const { upsertGraph } = await import("./bookmark-store.js");
+    const res = await SERVER_IMPORTS.youtube.run(more ? state.yt.next : null, { upsertGraph, upsertBookmarks });
+    if (!res.ok) {
+      err.textContent = res.message; err.hidden = false; say("");
+      if (res.status === 401 || res.status === 403) { const a = Object.assign(document.createElement("a"), { href: res.connect ?? SERVER_IMPORTS.youtube.connect, textContent: " Reconnect with read-only access" }); err.append(a); }
+      return;
+    }
+    if (!more) state.yt = { total: 0, next: null };
+    state.yt.total += res.n; state.yt.next = res.next;
+    $("#yt-pages").textContent = `${state.yt.total} channels followed`;
+    say(batchLine("youtube", res, state.yt.total), "good");
+    await refresh();
+  } catch { err.textContent = "Could not reach the import service."; err.hidden = false; }
+  finally { btns.forEach((b) => (b.disabled = false)); $("#yt-more").hidden = !state.yt.next; }
+}
+
+// Every drop and paste goes through the Import Sheet engine, which refuses private relationship data first.
 async function readFiles(files, kind) {
-  const all = [];
-  for (const f of files) {
-    if (f.size > 25 * 1024 * 1024) { say(`${f.name} is larger than 25 MB.`, "bad"); continue; }
-    const text = await f.text();
-    all.push(...(kind === "x" ? normalizeXExport(text) : parseUrlOrJsonInput(text, { sourceApp: "browser" })));
+  if (kind === "x") {
+    const refused = files.some((f) => detectPrivateImport("", { name: f.name }));
+    if (refused) { say(LEAK_MESSAGE, "bad"); return; }
+    const all = [];
+    for (const f of files) {
+      if (f.size > 25e6) { say(`${f.name} is over 25 MB.`, "bad"); continue; }
+      const text = await f.text();
+      if (detectPrivateImport(text, { name: f.name })) { say(LEAK_MESSAGE, "bad"); return; }
+      all.push(...normalizeXExport(text));
+    }
+    await save(all, files.length === 1 ? files[0].name : `${files.length} files`);
+    return;
   }
-  const label = files.length === 1 ? files[0].name : `${files.length} files`;
-  await save(kind === "x" ? all : all.map((b) => (b.sourceApp === "web" ? { ...b, sourceApp: "browser" } : b)), label);
+  const s = summarizeResults(await ingestFiles(files, { sourceApp: "browser" }));
+  say(s.message, s.ok ? "good" : "bad");
+  await refresh();
 }
 
 function wireDrop(zone, input, kind) {
@@ -208,7 +249,9 @@ function wireDrop(zone, input, kind) {
 }
 
 async function importSamples() {
-  await save(sampleBookmarks(), "Sample X bookmarks");
+  const r = await loadSample();
+  say(r.message, "good");
+  await refresh();
   $("#import").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
@@ -268,7 +311,8 @@ function initVideo() {
 function handleQuery() {
   const q = new URLSearchParams(location.search);
   const connected = q.get("connected"), authError = q.get("auth_error"), setup = q.get("setup");
-  if (connected) say(`Connected ${connected}. Import below.`, "good");
+  if (connected) say(`Connected ${connected === "google" ? "Google" : connected}. Import below.`, "good");
+  if (connected === "youtube" || connected === "google") state.pendingYouTube = connected === "youtube";
   if (authError) note(AUTH_ERRORS[authError] ?? `Sign-in failed (${authError}).`, true);
   if (setup) state.pendingSetup = setup;
   if (connected || authError || setup) history.replaceState(null, "", `${location.pathname}${location.hash}`);
@@ -293,21 +337,29 @@ function init() {
   $("#x-more").addEventListener("click", () => importX(true));
   $("#gh-load").addEventListener("click", () => importGitHub(false));
   $("#gh-more").addEventListener("click", () => importGitHub(true));
+  $("#yt-connect").addEventListener("click", connectYouTube);
+  $("#yt-load").addEventListener("click", () => importYouTube(false));
+  $("#yt-more").addEventListener("click", () => importYouTube(true));
+  wireDrop($("#yt-drop"), $("#yt-file"), "browser");
+  $("#b-leak").textContent = LEAK_MESSAGE;
   wireDrop($("#x-drop"), $("#x-file"), "x");
   wireDrop($("#b-drop"), $("#b-file"), "browser");
   $("#b-paste").addEventListener("click", async () => {
-    const t = $("#b-text").value; const items = parseUrlOrJsonInput(t, { sourceApp: "browser" }).map((b) => (b.sourceApp === "web" ? { ...b, sourceApp: "browser" } : b));
-    if (await save(items, "Pasted URLs")) $("#b-text").value = "";
+    const r = await ingestText($("#b-text").value, { sourceApp: "browser" });
+    say(r.message, r.ok ? "good" : "bad");
+    if (r.ok) { $("#b-text").value = ""; await refresh(); }
   });
   $("#export").addEventListener("click", download);
-  $("#clear").addEventListener("click", async () => { if (!confirm("Remove every imported bookmark from this browser?")) return; await clearAll(); state.x = { pages: 0, total: 0, next: null, techs: {} }; renderXProgress(); say("Imports cleared."); await refresh(); });
+  $("#clear").addEventListener("click", async () => { if (!confirm("Remove every imported bookmark from this browser?")) return; await clearAll(); state.x = { pages: 0, total: 0, next: null, techs: {} }; state.yt = { total: 0, next: null }; renderXProgress(); $("#yt-pages").textContent = "0 channels followed"; say("Imports cleared."); await refresh(); });
   $("#roadmap").replaceChildren(...roadmapConnectors().map((c) => Object.assign(document.createElement("li"), { textContent: c.label, title: c.blurb })));
 
   handleQuery();
   refresh().then(() => getSummary().catch(() => {}));
   addEventListener("taste:bookmarks-changed", (e) => { $("#count-n").textContent = String(e.detail?.total ?? 0); });
+  addEventListener("taste:graph-changed", () => { refresh().catch(() => {}); });
   loadAuth().then(() => {
     if (state.pendingSetup && state.providers?.providers?.[state.pendingSetup]) openSetup(state.pendingSetup);
+    if (state.pendingYouTube && state.session?.connections?.google) importYouTube(false);
   });
   // keep the theme in step when the atlas tab changes it
   addEventListener("storage", (e) => { if (e.key === THEME_KEY) try { const t = JSON.parse(e.newValue); if (t === "light" || t === "dark") applyTheme(t); } catch { /* ignore */ } });

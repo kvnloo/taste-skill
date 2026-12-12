@@ -249,17 +249,31 @@ export function decodeJwtClaims(jwt) {
 }
 
 // ---- authorization request + token exchange ------------------------------------------------------------------------
-export function buildAuthorizeUrl(provider, { clientId, redirectUri, state, nonce, challenge }) {
+/** Read-only YouTube access (subscriptions list). Requested only when the user asks to import YouTube. */
+export const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
+
+/** Extra Google scopes asked for by `?scope=youtube` or `?youtube=1` on /api/auth/google/start. Plain login: none. */
+export function googleScopesFor(query = {}) {
+  const one = (v) => (Array.isArray(v) ? v[0] : v);
+  const scope = String(one(query?.scope) ?? "").toLowerCase();
+  const yt = String(one(query?.youtube) ?? "");
+  return scope === "youtube" || yt === "1" || yt === "true" ? [YOUTUBE_SCOPE] : [];
+}
+
+export function buildAuthorizeUrl(provider, { clientId, redirectUri, state, nonce, challenge, extraScopes = [] }) {
   const u = new URL(provider.authUrl);
   const q = u.searchParams;
   q.set("response_type", "code");
   q.set("client_id", clientId);
   q.set("redirect_uri", redirectUri);
-  q.set("scope", provider.scopes.join(" "));
+  const extra = (extraScopes ?? []).filter((x) => x && !provider.scopes.includes(x));
+  q.set("scope", [...provider.scopes, ...extra].join(" "));
   q.set("state", state);
   if (provider.pkce && challenge) { q.set("code_challenge", challenge); q.set("code_challenge_method", "S256"); }
   if (provider.nonce && nonce) q.set("nonce", nonce);
   for (const [k, v] of Object.entries(provider.extraAuthParams ?? {})) q.set(k, v);
+  // Incremental authorization: keep what was granted before (login) and add the new scope on top.
+  if (extra.length) q.set("include_granted_scopes", "true");
   return u.toString();
 }
 

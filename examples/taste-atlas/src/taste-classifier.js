@@ -108,11 +108,12 @@ const PRIORS = {
   github: ["instrument-language", "shared-grid", "similarity", "common-region", "ticker"],
   browser: ["shared-grid", "reading-path", "value-hierarchy", "common-region", "isolation"],
   web: ["reading-path", "value-hierarchy", "shared-grid", "common-region"],
+  youtube: ["alive-canvas", "ease-settle", "value-hierarchy", "figure-ground", "editorial-serif"],
   sample: ["value-hierarchy", "isolation", "editorial-serif", "ease-settle"],
 };
 
 // ---- helpers --------------------------------------------------------------------------------------------------------
-export const SOURCE_APPS = ["x", "github", "browser", "web", "sample"];
+export const SOURCE_APPS = ["x", "github", "youtube", "browser", "web", "sample"];
 
 // FNV-1a 32-bit: stable across runtimes, which is the entire point (a re-import must not reshuffle the atlas).
 export function stableHash(str) {
@@ -227,7 +228,15 @@ export function classifyBookmark(raw = {}, opts = {}) {
     why: raw.why ?? `${tech.name}: ${picked.signals.slice(0, 3).join(", ")}`,
     confidence: picked.confidence,
     signals: picked.signals.slice(0, 8),
+    // Attribution proof for the entity.v1 graph (src/entities.js), carried only when the source gave it.
+    ...pickProof(raw),
   };
+}
+const PROOF_KEYS = ["ownerType", "channelId", "channelUrl", "channelTitle", "channel"];
+function pickProof(raw) {
+  const out = {};
+  for (const k of PROOF_KEYS) if (raw[k] != null && raw[k] !== "") out[k] = raw[k];
+  return out;
 }
 
 // ---- X ------------------------------------------------------------------------------------------------------------------
@@ -372,6 +381,7 @@ export function normalizeGitHubStars(repos, opts = {}) {
       text: clean(r.description ?? ""),
       description: clean(r.description ?? ""),
       author: owner,
+      ownerType: r.owner?.type ?? null,
       url: r.html_url ?? `https://github.com/${full}`,
       thumb: card,
       hires: card,

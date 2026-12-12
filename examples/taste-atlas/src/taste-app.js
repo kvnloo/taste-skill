@@ -3,6 +3,8 @@ import { createAtlasApp } from "../engine/src/app/app.js";
 import { createThumbCache, namespaceSVG } from "../engine/src/ui/thumb-cache.js";
 import { createTasteAdapter } from "./taste-adapter.js";
 import { installTasteCanvasPolish } from "./taste-polish.js";
+import { mountMakersLens } from "./makers-lens.js";
+import { mountImportSheet } from "./import-sheet.js";
 
 const polish = installTasteCanvasPolish();
 let atlasApi = null;
@@ -20,4 +22,7 @@ if (location.pathname === "/library" && !location.hash) {
 createAtlasApp({ root: document.body, adapter, base: "./" }).then((api) => {
   atlasApi = api;
   polish.attach(api);
+  // Both return null under ?film=1 so recorded films keep the bare engine surface.
+  try { mountMakersLens(api); } catch (e) { console.warn("[taste] makers lens unavailable", e); }
+  try { mountImportSheet({ surface: "atlas" }); } catch (e) { console.warn("[taste] import sheet unavailable", e); }
 });

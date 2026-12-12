@@ -5,16 +5,19 @@
 //   kind "file"    - parsed entirely in the browser from a dropped/pasted file
 //   kind "paste"   - parsed in the browser from pasted URLs / text
 export const CONNECTORS = [
-  { id: "x", label: "X bookmarks", status: "live", kind: "oauth", provider: "x", endpoint: "/api/import/x", accepts: [".json", ".js"], blurb: "OAuth 2.0 import of your saved posts, 100 per page, with media.", sample: true },
+  { id: "x", label: "X bookmarks", status: "live", kind: "oauth", provider: "x", endpoint: "/api/import/x", accepts: [".json", ".js"], blurb: "OAuth 2.0 import of your saved posts (first 200, resumable), with media and authors.", sample: true },
   { id: "github", label: "GitHub stars", status: "live", kind: "oauth", provider: "github", endpoint: "/api/import/github", accepts: [], blurb: "Starred repositories as OpenGraph preview cards, classified by topic and language." },
+  { id: "youtube", label: "YouTube subscriptions", status: "live", kind: "oauth", provider: "google", endpoint: "/api/import/youtube", connect: "/api/auth/google/start?scope=youtube", accepts: [".csv"], modes: ["oauth", "takeout", "paste"], blurb: "Channels you follow: read-only Google sign-in, a Takeout subscriptions.csv, or pasted @handles." },
   { id: "browser", label: "Browser bookmarks", status: "live", kind: "file", accepts: [".html", ".htm", ".json", ".txt"], blurb: "Drop a Chrome / Safari / Firefox / Edge bookmarks export. Parsed on your device." },
-  { id: "urls", label: "Paste URLs", status: "live", kind: "paste", accepts: [".txt"], blurb: "Paste links, one per line. x.com status links become X bookmarks." },
+  { id: "urls", label: "Paste URLs & handles", status: "live", kind: "paste", accepts: [".txt"], blurb: "Paste links or profiles, one per line: x.com/handle, github.com/owner, youtube.com/@handle. Status links become X bookmarks." },
   { id: "arena", label: "Are.na", status: "roadmap", kind: "oauth", blurb: "Channels and blocks." },
   { id: "cosmos", label: "Cosmos", status: "roadmap", kind: "file", blurb: "Clusters and saved elements." },
   { id: "raindrop", label: "Raindrop.io", status: "roadmap", kind: "oauth", blurb: "Collections via the Raindrop API." },
   { id: "pinterest", label: "Pinterest", status: "roadmap", kind: "oauth", blurb: "Boards and pins." },
   { id: "instagram", label: "Instagram", status: "roadmap", kind: "file", blurb: "Saved posts from the data export." },
-  { id: "youtube", label: "YouTube", status: "roadmap", kind: "oauth", blurb: "Playlists and watch-later." },
+  { id: "spotify", label: "Spotify", status: "roadmap", kind: "oauth", blurb: "Followed artists and saved albums." },
+  { id: "tidal", label: "Tidal", status: "roadmap", kind: "oauth", blurb: "Favourite artists and albums." },
+  { id: "music", label: "Apple Music", status: "roadmap", kind: "oauth", blurb: "Library artists." },
   { id: "dribbble", label: "Dribbble", status: "roadmap", kind: "oauth", blurb: "Liked shots." },
   { id: "safari-icloud", label: "Safari / iCloud", status: "roadmap", kind: "file", blurb: "Reading list and synced bookmarks." },
 ];

@@ -1,6 +1,7 @@
 // "+ Import / Account" pill and file/URL drop overlay for the Radial Atlas page. Browser-only; every call is guarded.
 import { cachedSummary, getSummary, upsertBookmarks } from "./bookmark-store.js";
 import { parseUrlOrJsonInput } from "./taste-classifier.js";
+import { detectPrivateImport, LEAK_MESSAGE } from "./entities.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const getJson = (u) => fetch(u, { cache: "no-store", credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -56,6 +57,16 @@ export function installAccountPill(api) {
   addEventListener("dragenter", (e) => { if (hasPayload(e)) { depth++; overlay.classList.add("on"); } });
   addEventListener("dragleave", () => { depth = Math.max(0, depth - 1); if (!depth) overlay.classList.remove("on"); });
   addEventListener("dragover", (e) => { if (hasPayload(e)) e.preventDefault(); });
+  // Capture phase: LinkedIn / relationship files are refused before the engine or the handler below sees them.
+  const refuse = () => {
+    overlay.firstElementChild.textContent = LEAK_MESSAGE; overlay.classList.add("on");
+    setTimeout(() => { overlay.classList.remove("on"); overlay.innerHTML = `<div>Drop bookmarks to import<small>.html bookmarks export · .json (X, GitHub stars) · .txt / URLs</small></div>`; }, 2600);
+  };
+  addEventListener("drop", (e) => {
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (!files.some((f) => detectPrivateImport("", { name: f.name }))) return;
+    e.preventDefault(); e.stopImmediatePropagation(); depth = 0; refuse();
+  }, true);
   addEventListener("drop", async (e) => {
     depth = 0;
     overlay.classList.remove("on");
@@ -67,6 +78,7 @@ export function installAccountPill(api) {
     else if (!files.length) text = e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "";
     if (!text.trim()) return;
     e.preventDefault();
+    if (detectPrivateImport(text)) { refuse(); return; }
     try {
       const recs = parseUrlOrJsonInput(text, { importedAt: new Date().toISOString() });
       if (!recs.length) return;

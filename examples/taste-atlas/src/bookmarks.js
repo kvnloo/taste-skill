@@ -11,14 +11,18 @@ const NS = "http://www.w3.org/2000/svg";
 const SUBJECT_NAMES = { "3d-webgl": "3D / WebGL", "ui-product": "UI", "motion-design": "Motion", "generative-art": "Generative", illustration: "Illustration", "photo-film": "Photo / film", "type-brand": "Type / brand", "ai-dev-tools": "AI tools", "hardware-robotics": "Hardware" };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const techById = new Map(TECHNIQUES.map((t) => [t.id, t]));
-const LAYERS = { saved: "X bookmarks", portfolio: "Portfolio", ask: "Asked about", film: "Films", ref: "Studied", project: "Projects", idea: "Ideas", youtube: "YouTube", spotify: "Spotify", tidal: "Tidal", music: "Music", github: "GitHub stars", web: "Web bookmarks" };
+const LAYERS = { saved: "X bookmarks", portfolio: "Portfolio", ask: "Asked about", film: "Films", ref: "Studied", project: "Projects", idea: "Ideas", youtube: "YouTube", github: "GitHub stars", web: "Web bookmarks" };
 // Layer colours: the outer ring's tiles before their picture loads, and the layer bar's dots.
-const LCOL = { saved: "#d24b2a", youtube: "#e62117", github: "#6e5494", spotify: "#1db954", web: "#c98a33" };
+const LCOL = { saved: "#d24b2a", youtube: "#e62117", github: "#6e5494", web: "#c98a33" };
 const lcol = (l) => LCOL[l] ?? "#8a857a";
-const OPEN = { portfolio: "Open ↗", ask: "Open source ↗", film: "Open film ↗", ref: "Open ↗", project: "Open on GitHub ↗", idea: "Open ↗", youtube: "Watch on YouTube ↗", spotify: "Play on Spotify ↗", tidal: "Play on TIDAL ↗", music: "Open ↗", github: "Open on GitHub ↗", web: "Open ↗" };
-const OUTER_ONLY = new Set(["youtube", "github", "spotify", "tidal", "music", "web"]); // layers with no place in the taxonomy
+const OPEN = { portfolio: "Open ↗", ask: "Open source ↗", film: "Open film ↗", ref: "Open ↗", project: "Open on GitHub ↗", idea: "Open ↗", youtube: "Watch on YouTube ↗", github: "Open on GitHub ↗", web: "Open ↗" };
+// Source is a chip filter (All / X / GitHub / YouTube / Web), not a ring sector: every record the taxonomy has not
+// placed shares one "Unplaced" band grouped by its maker, and the chip narrows what is drawn.
+const SOURCES = [["all", "All"], ["x", "X"], ["github", "GitHub"], ["youtube", "YouTube"], ["web", "Web"]];
+const SRC_LAYER = { saved: "x", github: "github", youtube: "youtube", web: "web" };
+const srcOf = (b) => SRC_LAYER[b.layer ?? "saved"] ?? "own";
 const OWN = new Set(["film", "idea", "portfolio"]); // your own work: show its name, not an @handle
-const NAMED = new Set(["youtube", "spotify", "tidal", "music", "web"]); // channels and artists are names, not @handles
+const NAMED = new Set(["youtube", "web"]); // channels and sites are names, not @handles
 const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.decoding = "async"; i.onload = () => ok(i); i.onerror = no; i.src = src; });
 
 export async function mountBookmarks(A, { go, fly }) {
@@ -26,7 +30,7 @@ export async function mountBookmarks(A, { go, fly }) {
   // An alternative atlas (?atlas=skills) brings its own records and layers in ./data/<mode>.atlas.json (scripts/skills.mjs).
   const [data0, src0, hist, links] = MODE ? [null, await get(`./data/${MODE}.atlas.json`), null, null]
     : await Promise.all([get("./data/bookmarks.atlas.json"), get("./data/sources.atlas.json"), get("./data/history.atlas.json"), get("./data/links.atlas.json")]);
-  for (const [l, d] of Object.entries(src0?.layers ?? {})) { LAYERS[l] = d.name; LCOL[l] = d.color; if (d.open) OPEN[l] = d.open; NAMED.add(l); if (d.outer) OUTER_ONLY.add(l); }
+  for (const [l, d] of Object.entries(src0?.layers ?? {})) { LAYERS[l] = d.name; LCOL[l] = d.color; if (d.open) OPEN[l] = d.open; NAMED.add(l); }
   // Watch/listen history (scripts/history.mjs) joins the sources layers; it is unlabelled, so it lists in the shelf.
   const extra = [...(src0?.items ?? []), ...(hist?.items ?? []), ...(links?.items ?? [])]; // links: browser bookmarks (scripts/onboard.mjs)
   const src = extra.length ? { ...src0, items: extra } : null;
@@ -71,24 +75,20 @@ export async function mountBookmarks(A, { go, fly }) {
     }
     ext.set(id, [x0, y0, x1, y1]);
   }
-  // Outer ring: every item with no technique (watch history, stars, unsorted saves, sources) sits in its
-  // layer's sector beyond the constellation, grouped by category (channel, language) in reading order.
+  // Outer band: every item with no technique (watch history, stars, unsorted saves, sources) sits in one
+  // "Unplaced" band beyond the constellation, grouped by its maker in reading order.
   const hidden = new Set(JSON.parse(localStorage.getItem("taste:hidden2") ?? "[\"work\"]"));
-  const GROUP = { youtube: (b) => b.author, github: (b) => b.why?.split(" · ")[1] ?? "Other", web: (b) => b.author, saved: () => "Unsorted" };
+  const makerOf = (b) => b.author || b.group || LAYERS[b.layer ?? "saved"] || "Other";
   const outer = new Map();
-  // Big layers get a sector each; the small ones (portfolio, asks, films, studied, projects, ideas) share one.
-  const SECTORS = { saved: "X bookmarks · unsorted", youtube: "YouTube", github: "GitHub stars", web: "Web bookmarks", sources: "Your work & sources" };
-  for (const [l, d] of Object.entries(src0?.layers ?? {})) SECTORS[l] = d.name;
-  const sectorOf = (l) => (SECTORS[l] ? l : "sources");
-  for (const b of everything) if (!b.technique) { const k = sectorOf(b.layer ?? "saved"); outer.get(k)?.push(b) ?? outer.set(k, [b]); }
+  const SECTORS = { unplaced: "Unplaced" };
+  for (const b of everything) if (!b.technique) outer.get("unplaced")?.push(b) ?? outer.set("unplaced", [b]);
   const groups = new Map(); // "layer:name" -> { key, layer, name, items, box, at }
   const R1 = Math.max(R0, ...tiles.map((t) => Math.hypot(t.x, t.y))) + 5 * T, nOut = [...outer.values()].reduce((a, l) => a + l.length, 0), GAP = 0.05;
   let a0 = -Math.PI / 2;
-  // Small sectors sit between big ones so their titles never meet.
-  for (const [layer, list] of [...new Set(["saved", "web", "youtube", "sources", "github", ...outer.keys()])].filter((l) => outer.has(l)).map((l) => [l, outer.get(l)])) {
+  for (const [layer, list] of outer) {
     const by = new Map();
-    for (const b of list) { const g = String((GROUP[layer] ?? ((b) => b.group ?? LAYERS[layer] ?? layer))(b) || "Other"); by.get(g)?.push(b) ?? by.set(g, [b]); }
-    if (layer === "youtube" || layer === "github" || layer === "web") for (const [g, l] of by) if (l.length < 3 && g !== "Other") { by.delete(g); by.get("Other")?.push(...l) ?? by.set("Other", [...l]); }
+    for (const b of list) { const g = String(makerOf(b)); by.get(g)?.push(b) ?? by.set(g, [b]); }
+    for (const [g, l] of by) if (l.length < 3 && g !== "Other") { by.delete(g); by.get("Other")?.push(...l) ?? by.set("Other", [...l]); }
     const rank = (g, l) => (g === "Other" ? -1 : l.length);
     const ordered = [...by].sort(([g, l], [h, m]) => rank(h, m) - rank(g, l));
     const span = Math.max(0.25, (2 * Math.PI - GAP * outer.size - 0.5) * (list.length / nOut));
@@ -99,7 +99,7 @@ export async function mountBookmarks(A, { go, fly }) {
         const a = a0 + (span * (j + 0.5)) / per, x = Math.cos(a) * r, y = Math.sin(a) * r, key = `${layer}:${g}`;
         let grp = groups.get(key); if (!grp) groups.set(key, (grp = { key, sector: layer, layer: b.layer ?? "saved", name: g, items: [], box: [Infinity, Infinity, -Infinity, -Infinity], at: { x, y } }));
         grp.items.push(b); const bx = grp.box; bx[0] = Math.min(bx[0], x - T); bx[1] = Math.min(bx[1], y - T); bx[2] = Math.max(bx[2], x + T); bx[3] = Math.max(bx[3], y + T);
-        tiles.push({ b, x, y, id: key, op: null, color: lcol(layer), full: null, outer: true });
+        tiles.push({ b, x, y, id: key, op: null, color: lcol(b.layer ?? "saved"), full: null, outer: true });
       });
       k += per; r += T + G;
     }
@@ -110,19 +110,20 @@ export async function mountBookmarks(A, { go, fly }) {
     const ks = key.startsWith("L:") ? [...groups.values()].filter((g) => !g.layerRow && g.sector === key.slice(2)) : [groups.get(key)];
     return ks.filter(Boolean).reduce((m, g) => [Math.min(m[0], g.box[0]), Math.min(m[1], g.box[1]), Math.max(m[2], g.box[2]), Math.max(m[3], g.box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
   };
-  // Posts the taxonomy never placed (unsorted bookmarks, YouTube, stars) connect to nothing on the atlas:
-  // they stay off the canvas unless "Unsorted" is switched on; search and the Library still list them.
-  let loose = localStorage.getItem("taste:loose") === "1";
-  const visible = (t) => (!t.outer || loose) && !hidden.has(t.b.layer ?? "saved");
-  // The overview fits every visible outer layer as well as the taxonomy.
-  const outerBox = () => (loose ? [...groups.values()].filter((g) => !g.layerRow && !hidden.has(g.layer)).map((g) => g.box) : []);
+  // The source chip (All / X / GitHub / YouTube / Web) narrows every tile, placed or not.
+  let srcSel = "all"; try { srcSel = localStorage.getItem("taste:src") || "all"; } catch {}
+  const setSrc = (s) => { srcSel = s; try { localStorage.setItem("taste:src", s); } catch {} };
+  const srcOk = (b) => srcSel === "all" || srcOf(b) === srcSel;
+  const visible = (t) => srcOk(t.b) && !hidden.has(t.b.layer ?? "saved");
+  // The overview fits every visible unplaced group as well as the taxonomy.
+  const outerBox = () => [...groups.values()].filter((g) => !g.layerRow && !hidden.has(g.layer) && g.items.some(srcOk)).map((g) => g.box);
   A.extraBounds = (ids) => [...[...ids].map((k) => ext.get(k)).filter(Boolean), ...(ids.has?.(A.graph.root.id) ? outerBox() : [])];
   // A picked category (from search or the layer bar): its tiles stay lit and the shelf lists it until focus changes.
   let pickKey = null;
   const pickSet = (key) => (key.startsWith("L:") ? new Set([...groups.values()].filter((g) => !g.layerRow && g.sector === key.slice(2)).map((g) => g.key)) : new Set([key]));
   function pick(key, quiet) {
     if (key === pickKey) return; pickKey = key; dirty++; litFor = null; if (key) { custom = null; if (packed) compact(null); }
-    if (key) { loose = true; localStorage.setItem("taste:loose", "1"); for (const g of groups.values()) if (g.key === key || (key.startsWith("L:") && g.sector === key.slice(2))) hidden.delete(g.layer); saveHidden(); fly?.(boxOf(key)); }
+    if (key) { if (srcSel !== "all" && !groups.get(key)?.items?.some(srcOk)) setSrc("all"); for (const g of groups.values()) if (g.key === key || (key.startsWith("L:") && g.sector === key.slice(2))) hidden.delete(g.layer); saveHidden(); fly?.(boxOf(key)); }
     if (!quiet) draw();
   }
   const saveHidden = () => { localStorage.setItem("taste:hidden2", JSON.stringify([...hidden])); drawBar(); };
@@ -130,12 +131,14 @@ export async function mountBookmarks(A, { go, fly }) {
   const bar = document.createElement("nav"); bar.className = "layers"; document.body.appendChild(bar);
   const counts = new Map(); for (const b of everything) counts.set(b.layer ?? "saved", (counts.get(b.layer ?? "saved") ?? 0) + 1);
   function drawBar() {
-    const nLoose = tiles.filter((t) => t.outer).length;
-    bar.innerHTML = `<b>Layers</b><button data-loose class="${loose ? "on" : ""}" title="${loose ? "Hide" : "Show"} posts the taxonomy has not placed"><i style="background:#8a857a"></i>Unsorted<small>${nLoose.toLocaleString()}</small></button>` + Object.keys(LAYERS).filter((l) => counts.has(l) && (loose || !OUTER_ONLY.has(l))).map((l) => `<button data-layer="${l}" class="${hidden.has(l) ? "" : "on"}" title="${hidden.has(l) ? "Show" : "Hide"} ${esc(LAYERS[l])}"><i style="background:${lcol(l)}"></i>${esc(LAYERS[l])}<small>${counts.get(l).toLocaleString()}</small></button>`).join("");
+    const sc = new Map(); for (const b of everything) sc.set(srcOf(b), (sc.get(srcOf(b)) ?? 0) + 1);
+    const SRC_COL = { x: lcol("saved"), github: lcol("github"), youtube: lcol("youtube"), web: lcol("web"), all: "#8a857a" };
+    bar.innerHTML = `<b>Source</b>` + SOURCES.filter(([s]) => s === "all" || sc.has(s)).map(([s, name]) => `<button data-src="${s}" class="${srcSel === s ? "on" : ""}" title="Show ${esc(name)}"><i style="background:${SRC_COL[s]}"></i>${esc(name)}<small>${(s === "all" ? everything.length : sc.get(s)).toLocaleString()}</small></button>`).join("") + Object.keys(LAYERS).filter((l) => counts.has(l) && srcOf({ layer: l }) === "own").map((l) => `<button data-layer="${l}" class="${hidden.has(l) ? "" : "on"}" title="${hidden.has(l) ? "Show" : "Hide"} ${esc(LAYERS[l])}"><i style="background:${lcol(l)}"></i>${esc(LAYERS[l])}<small>${counts.get(l).toLocaleString()}</small></button>`).join("");
   }
   drawBar();
   bar.addEventListener("click", (e) => {
-    if (e.target.closest("[data-loose]")) { loose = !loose; localStorage.setItem("taste:loose", loose ? "1" : "0"); if (!loose && pickKey) pickKey = null; drawBar(); dirty++; litFor = null; draw(); return; }
+    const s = e.target.closest("[data-src]")?.dataset.src;
+    if (s) { setSrc(s); if (pickKey && !groups.get(pickKey)?.items?.some(srcOk)) pickKey = null; drawBar(); dirty++; litFor = null; draw(); return; }
     const l = e.target.closest("[data-layer]")?.dataset.layer; if (!l) return;
     hidden.has(l) ? hidden.delete(l) : hidden.add(l);
     if (pickKey && groups.get(pickKey)?.layer === l && hidden.has(l)) pickKey = null;
@@ -312,7 +315,8 @@ export async function mountBookmarks(A, { go, fly }) {
     // Layer titles around the ring, and category names once their tiles are big enough to read beside them.
     ctx.globalAlpha = 1; ctx.textBaseline = "alphabetic"; ctx.fillStyle = dark ? "#ece8df" : "#1b1a17";
     for (const g of groups.values()) {
-      if (!loose || custom?.ids) break;
+      if (custom?.ids) break;
+      if (!g.items.some(srcOk)) continue;
       if ((g.layerRow ? [...groups.values()].every((h) => h.layerRow || h.sector !== g.sector || hidden.has(h.layer)) : hidden.has(g.layer)) || (lit && !g.layerRow && !lit.has(g.key))) continue;
       const fs = g.layerRow ? 15 / c.s : 12 / c.s;
       if (!g.layerRow && px < 12) continue;

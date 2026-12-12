@@ -41,7 +41,7 @@ export default async function handler(req, res, deps = {}) {
     const user = await fetchProfile(provider, tokens, process.env, fetchImpl, firstLoginUser);
     const session = mergeConnection(readSession(req), provider.id, connectionFromTokens(provider, tokens, user));
     appendCookies(res, [sessionCookie(session, req), clearTxCookie(req)]);
-    redirect(res, `/?connected=${provider.id}#import`);
+    redirect(res, `/?connected=${tx.youtube ? "youtube" : provider.id}#import`);
   } catch (e) {
     fail(res, req, e.code === "session_secret_missing" ? "session_secret_missing" : (e.code ?? "oauth_failed"));
   }

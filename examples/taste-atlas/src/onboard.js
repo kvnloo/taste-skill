@@ -1,6 +1,7 @@
 // Import view (/onboard): one checklist for every personal source, a drop zone that takes any export (zip, folder or
 // files) and the two sources that need no file (GitHub user, X sync). The server runs scripts/onboard.mjs for each.
 import { mountNav, getTheme, saveTheme } from "./nav.js";
+import { detectPrivateImport, LEAK_MESSAGE } from "./entities.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -74,8 +75,17 @@ async function entries(items) {
   for (const it of items) { const en = it.webkitGetAsEntry?.(); if (en) await walk(en, ""); else if (it.getAsFile()) out.push({ file: it.getAsFile(), path: it.getAsFile().name }); }
   return out;
 }
+// The same membrane as the hosted Import Sheet: LinkedIn and relationship files never reach /api/onboard/upload.
+async function refusePrivate(files) {
+  for (const { file, path } of files) {
+    if (detectPrivateImport("", { name: path || file.name })) return true;
+    if (file.size < 2e6 && /\.(csv|json|txt)$/i.test(file.name) && detectPrivateImport(await file.slice(0, 200000).text(), { name: file.name })) return true;
+  }
+  return false;
+}
 async function upload(files) {
   if (!files.length) return;
+  if (await refusePrivate(files)) { $("#jobs").hidden = false; $("#jobs").insertAdjacentHTML("afterbegin", `<div class="ob-job failed"><b>Not imported</b><span>${esc(LEAK_MESSAGE)}.</span></div>`); return; }
   const batch = Math.random().toString(36).slice(2, 12).replace(/[^a-z0-9]/g, "x").padEnd(8, "0"), drop = $("#drop");
   drop.classList.add("busy");
   try {

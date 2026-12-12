@@ -29,13 +29,13 @@
     <div class="hero-copy">
       <p class="eyebrow">Radial Taste Atlas</p>
       <h1>Turn saved bookmarks into a visual craft atlas.</h1>
-      <p class="lede">Bring in what you have saved on X, GitHub and in your browser. Every item is filed under one of 30 visual techniques, so a pile of links becomes a map you can read.</p>
+      <p class="lede">Bring in what you have saved on X, GitHub, YouTube and in your browser. Every item is filed under one of 30 visual techniques, so a pile of links becomes a map you can read.</p>
       <p class="lede sub">Imports stay on this device. Sign-in only lets the server fetch your saved posts for you.</p>
 
       <div class="auth" id="auth-stack" role="group" aria-label="Sign in">
         <button class="prov" data-provider="x" type="button"><span class="glyph" aria-hidden="true">𝕏</span><span class="prov-t"><b>Continue with X</b><i>OAuth 2.0 · imports X bookmarks</i></span><span class="state" data-state></span></button>
         <button class="prov" data-provider="github" type="button"><span class="glyph" aria-hidden="true">GH</span><span class="prov-t"><b>Continue with GitHub</b><i>Stars &amp; identity</i></span><span class="state" data-state></span></button>
-        <button class="prov" data-provider="google" type="button"><span class="glyph" aria-hidden="true">G</span><span class="prov-t"><b>Continue with Google</b><i>Identity</i></span><span class="state" data-state></span></button>
+        <button class="prov" data-provider="google" type="button"><span class="glyph" aria-hidden="true">G</span><span class="prov-t"><b>Continue with Google</b><i>Identity · YouTube subscriptions</i></span><span class="state" data-state></span></button>
         <button class="prov" data-provider="apple" type="button"><span class="glyph" aria-hidden="true">A</span><span class="prov-t"><b>Continue with Apple</b><i>Identity</i></span><span class="state" data-state></span></button>
       </div>
       <p class="auth-note" id="auth-note" role="status" aria-live="polite"></p>
@@ -53,7 +53,7 @@
         </dl>
         <p class="sheet-p" id="setup-session" hidden>Also set <code>SESSION_SECRET</code> to a long random string so sessions can be encrypted.</p>
         <div class="sheet-actions">
-          <button type="button" class="btn solid" id="setup-sample">Try 12 sample X bookmarks</button>
+          <button type="button" class="btn solid" id="setup-sample">Try the multi-source sample</button>
           <a class="btn" href="#import">Drop an X export instead</a>
         </div>
       </section>
@@ -95,7 +95,7 @@
         </div>
         <div id="x-guest">
           <p class="muted">Connect X to pull your saved posts 100 at a time, or drop an export file.</p>
-          <div class="row"><button type="button" class="btn solid" data-provider="x" id="x-connect">Connect X</button><button type="button" class="btn" id="x-sample">Try 12 sample X bookmarks</button></div>
+          <div class="row"><button type="button" class="btn solid" data-provider="x" id="x-connect">Connect X</button><button type="button" class="btn" id="x-sample">Try the multi-source sample</button></div>
         </div>
         <label class="drop" id="x-drop" tabindex="0"><input type="file" id="x-file" accept=".json,.js,.html,.txt" hidden /><b>Drop X export</b><i>bookmarks.json or twitter-archive bookmark.js</i></label>
       </article>
@@ -114,11 +114,27 @@
         </div>
       </article>
 
+      <article class="card" id="card-youtube" data-connector="youtube">
+        <header><h3>YouTube</h3><span class="badge live">Live</span></header>
+        <div id="yt-connected" hidden>
+          <p class="muted" id="yt-line">Connected.</p>
+          <p class="mono" id="yt-pages">0 channels followed</p>
+          <div class="row"><button type="button" class="btn solid" id="yt-load">Import subscriptions</button><button type="button" class="btn" id="yt-more" hidden>Load more</button></div>
+          <p class="err" id="yt-err" role="alert" hidden></p>
+        </div>
+        <div id="yt-guest">
+          <p class="muted">Channels you subscribe to become makers in the Makers lens. Read-only access, nothing stored on the server.</p>
+          <div class="row"><button type="button" class="btn solid" id="yt-connect">Connect YouTube</button></div>
+        </div>
+        <label class="drop" id="yt-drop" tabindex="0"><input type="file" id="yt-file" accept=".csv" hidden /><b>Drop Takeout subscriptions.csv</b><i>Google Takeout · YouTube · subscriptions</i></label>
+      </article>
+
       <article class="card" id="card-browser" data-connector="browser">
         <header><h3>Browser bookmarks</h3><span class="badge live">On device</span></header>
         <p class="muted">Chrome, Safari, Firefox or Edge export, a JSON list, or a text file of URLs. Parsed locally, nothing is uploaded.</p>
         <label class="drop" id="b-drop" tabindex="0"><input type="file" id="b-file" accept=".html,.htm,.json,.txt,.csv" multiple hidden /><b>Drop bookmarks file</b><i>.html .json .txt</i></label>
-        <details class="paste"><summary>Paste URLs</summary><textarea id="b-text" rows="3" placeholder="https://… one per line"></textarea><button type="button" class="btn" id="b-paste">Import pasted URLs</button></details>
+        <details class="paste"><summary>Paste links or profiles</summary><textarea id="b-text" rows="3" placeholder="https://… one per line, or youtube.com/@channel, github.com/owner, x.com/handle"></textarea><button type="button" class="btn" id="b-paste">Import pasted links</button></details>
+        <p class="fine" id="b-leak"></p>
       </article>
     </div>
 
@@ -136,7 +152,7 @@
         </div>
       </div>
       <ul class="strip" id="strip"></ul>
-      <p class="empty" id="strip-empty">Nothing imported yet. Try the sample bookmarks to see how items are filed.</p>
+      <p class="empty" id="strip-empty">Nothing imported yet. Try the multi-source sample to see how items are filed.</p>
     </div>
   </section>
 </main>

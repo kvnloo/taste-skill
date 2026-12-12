@@ -1,10 +1,20 @@
-// Browser-side bookmark persistence. IndexedDB `taste-atlas-bookmarks-v1` is the source of truth; if IndexedDB is
-// unavailable (private mode, old WebView) a localStorage copy is used instead. A tiny count summary is mirrored to
-// localStorage so the nav pill can render before IndexedDB has opened.
+// Browser-side persistence. IndexedDB `taste-atlas-bookmarks-v1` (schema version 2) is the source of truth; if
+// IndexedDB is unavailable (private mode, old WebView) localStorage copies are used instead. A tiny count summary is
+// mirrored to localStorage so the nav pill can render before IndexedDB has opened.
+//
+// Version 2 adds the entity.v1 graph next to the bookmarks: `entities`, `identities` and `edges`. Bookmarks still hold
+// what you saved; the graph holds who made it (proven `made_by`) and who you follow (subscriptions, pasted handles).
+// Existing v1 libraries are hydrated into the graph on first open, so nobody has to re-import.
+import { graphFromBookmarks, edgeKey } from "./entities.js";
+
 const DB_NAME = "taste-atlas-bookmarks-v1";
+const DB_VERSION = 2;
 const STORE = "bookmarks";
+const GRAPH_STORES = ["entities", "identities", "edges"];
 const LS_DATA = "taste-atlas:bookmarks:v1";
 const LS_SUMMARY = "taste-atlas:summary:v1";
+const LS_GRAPH = { entities: "taste-atlas:entities:v2", identities: "taste-atlas:identities:v2", edges: "taste-atlas:edges:v2" };
+const identityKey = (i) => `${i.entity_id}|${i.platform ?? ""}|${i.proof_url}`;
 
 const hasIDB = () => { try { return typeof indexedDB !== "undefined" && indexedDB !== null; } catch { return false; } };
 const lsGet = (k) => { try { return globalThis.localStorage?.getItem(k) ?? null; } catch { return null; } };
@@ -15,24 +25,36 @@ function openDb() {
   if (!hasIDB()) return Promise.resolve(null);
   dbPromise ??= new Promise((resolve) => {
     let req;
-    try { req = indexedDB.open(DB_NAME, 1); } catch { resolve(null); return; }
-    req.onupgradeneeded = () => {
+    try { req = indexedDB.open(DB_NAME, DB_VERSION); } catch { resolve(null); return; }
+    let upgradedFrom = null;
+    req.onupgradeneeded = (ev) => {
       const db = req.result;
+      upgradedFrom = ev?.oldVersion ?? 0;
       if (!db.objectStoreNames.contains(STORE)) {
         const s = db.createObjectStore(STORE, { keyPath: "id" });
         s.createIndex("sourceApp", "sourceApp");
       }
+      if (!db.objectStoreNames.contains("entities")) db.createObjectStore("entities", { keyPath: "id" }).createIndex("platform", "platform");
+      if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities", { keyPath: "key" });
+      if (!db.objectStoreNames.contains("edges")) db.createObjectStore("edges", { keyPath: "key" }).createIndex("kind", "kind");
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Close politely if another tab upgrades later, instead of blocking it.
+      try { db.onversionchange = () => { db.close(); dbPromise = null; }; } catch { /* ignore */ }
+      resolve(db);
+      // A v1 library opened for the first time as v2: derive the graph once, in the background.
+      if (upgradedFrom != null && upgradedFrom > 0 && upgradedFrom < DB_VERSION) hydrateFromBookmarks().catch(() => {});
+    };
     req.onerror = () => resolve(null);
     req.onblocked = () => resolve(null);
   });
   return dbPromise;
 }
 
-const tx = (db, mode, fn) => new Promise((resolve, reject) => {
-  const t = db.transaction(STORE, mode);
-  const store = t.objectStore(STORE);
+const tx = (db, mode, fn, storeName = STORE) => new Promise((resolve, reject) => {
+  const t = db.transaction(storeName, mode);
+  const store = t.objectStore(storeName);
   let out;
   try { out = fn(store); } catch (e) { reject(e); return; }
   t.oncomplete = () => resolve(out?.result ?? out);
@@ -43,13 +65,20 @@ const tx = (db, mode, fn) => new Promise((resolve, reject) => {
 function lsRead() { try { const v = JSON.parse(lsGet(LS_DATA) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }
 function lsWrite(list) { lsSet(LS_DATA, JSON.stringify(list)); }
 
-export function summarize(list) {
+function lsList(key) { try { const v = JSON.parse(lsGet(key) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }
+
+/**
+ * `total` counts everything in the library: saved items plus makers you follow (subscriptions, pasted handles).
+ * `saved` and `follows` break it down; `bySource` counts saved items per source app.
+ */
+export function summarize(list, follows = 0) {
   const bySource = {};
   for (const b of list) bySource[b.sourceApp ?? "web"] = (bySource[b.sourceApp ?? "web"] ?? 0) + 1;
-  return { total: list.length, bySource, updatedAt: new Date().toISOString() };
+  return { total: list.length + follows, saved: list.length, follows, bySource, updatedAt: new Date().toISOString() };
 }
-function mirrorSummary(list) {
-  const s = summarize(list);
+async function followCount() { return (await listEdges({ kind: "follows" })).length; }
+async function mirrorSummary(list) {
+  const s = summarize(list, await followCount().catch(() => 0));
   lsSet(LS_SUMMARY, JSON.stringify(s));
   try { globalThis.dispatchEvent?.(new CustomEvent("taste:bookmarks-changed", { detail: s })); } catch { /* not a browser */ }
   return s;
@@ -75,9 +104,10 @@ export async function upsertBookmarks(items) {
   const db = await openDb();
   if (db) await tx(db, "readwrite", (s) => { for (const b of incoming) s.put(b); });
   else { const map = new Map(lsRead().map((b) => [b.id, b])); for (const b of incoming) map.set(b.id, b); lsWrite([...map.values()]); }
+  await hydrateFromBookmarks({ items: incoming, quiet: true });
   const list = await listBookmarks();
-  mirrorSummary(list);
-  return { added, updated: incoming.length - added, total: list.length };
+  const s = await mirrorSummary(list);
+  return { added, updated: incoming.length - added, total: s.total };
 }
 
 export async function clearSource(sourceApp) {
@@ -86,17 +116,136 @@ export async function clearSource(sourceApp) {
   const db = await openDb();
   if (db) await tx(db, "readwrite", (s) => { for (const b of drop) s.delete(b.id); });
   else lsWrite(lsRead().filter((b) => b.sourceApp !== sourceApp));
+  // Drop that platform's makers and every edge touching them, then re-derive what the remaining bookmarks prove.
+  const platform = sourceApp === "browser" ? "web" : sourceApp;
+  const gone = new Set((await listEntities()).filter((e) => e.platform === platform).map((e) => e.id));
+  await removeFromGraph({ entityIds: gone, artifactIds: new Set(drop.map((b) => String(b.id))) });
+  await hydrateFromBookmarks({ quiet: true });
   const rest = await listBookmarks();
-  mirrorSummary(rest);
-  return { removed: drop.length, total: rest.length };
+  const s = await mirrorSummary(rest);
+  return { removed: drop.length, total: s.total };
 }
 
 export async function clearAll() {
   const db = await openDb();
-  if (db) await tx(db, "readwrite", (s) => s.clear());
+  if (db) for (const name of [STORE, ...GRAPH_STORES]) await tx(db, "readwrite", (s) => s.clear(), name);
   lsWrite([]);
-  mirrorSummary([]);
+  for (const k of Object.values(LS_GRAPH)) lsSet(k, "[]");
+  await mirrorSummary([]);
   return { total: 0 };
+}
+
+// ---- entity.v1 graph -------------------------------------------------------------------------------------------------
+async function getAll(name) {
+  const db = await openDb();
+  if (!db) return lsList(LS_GRAPH[name]);
+  return new Promise((resolve) => {
+    try { const r = db.transaction(name, "readonly").objectStore(name).getAll(); r.onsuccess = () => resolve(r.result ?? []); r.onerror = () => resolve([]); } catch { resolve([]); }
+  });
+}
+async function putAll(name, rows, keyOf) {
+  const keyed = rows.filter(Boolean).map((r) => (name === "entities" ? r : { ...r, key: keyOf(r) }));
+  if (!keyed.length) return 0;
+  const db = await openDb();
+  if (db) await tx(db, "readwrite", (s) => { for (const r of keyed) s.put(r); }, name);
+  else {
+    const k = name === "entities" ? (r) => r.id : (r) => r.key;
+    const map = new Map(lsList(LS_GRAPH[name]).map((r) => [k(r), r]));
+    for (const r of keyed) map.set(k(r), name === "entities" && map.has(r.id) ? mergeEntity(map.get(r.id), r) : r);
+    lsSet(LS_GRAPH[name], JSON.stringify([...map.values()]));
+  }
+  return keyed.length;
+}
+// A proven link (unlinked:false) is never downgraded by a later import of the same maker.
+const mergeEntity = (prev, next) => ({ ...prev, ...next, unlinked: prev.unlinked === false || next.unlinked === false ? false : next.unlinked ?? prev.unlinked });
+
+async function removeFromGraph({ entityIds = new Set(), artifactIds = new Set() }) {
+  const edges = (await getAll("edges")).filter((e) => entityIds.has(e.src) || entityIds.has(e.dst) || artifactIds.has(e.src));
+  const ids = (await getAll("identities")).filter((i) => entityIds.has(i.entity_id));
+  const db = await openDb();
+  if (db) {
+    await tx(db, "readwrite", (s) => { for (const id of entityIds) s.delete(id); }, "entities");
+    await tx(db, "readwrite", (s) => { for (const e of edges) s.delete(e.key); }, "edges");
+    await tx(db, "readwrite", (s) => { for (const i of ids) s.delete(i.key); }, "identities");
+  } else {
+    const dropE = new Set(edges.map((e) => e.key)), dropI = new Set(ids.map((i) => i.key));
+    lsSet(LS_GRAPH.entities, JSON.stringify(lsList(LS_GRAPH.entities).filter((e) => !entityIds.has(e.id))));
+    lsSet(LS_GRAPH.edges, JSON.stringify(lsList(LS_GRAPH.edges).filter((e) => !dropE.has(e.key))));
+    lsSet(LS_GRAPH.identities, JSON.stringify(lsList(LS_GRAPH.identities).filter((i) => !dropI.has(i.key))));
+  }
+}
+
+function graphChanged(detail) {
+  try { globalThis.dispatchEvent?.(new CustomEvent("taste:graph-changed", { detail })); } catch { /* not a browser */ }
+}
+
+export async function upsertEntities(entities, { quiet = false } = {}) {
+  const incoming = (entities ?? []).filter((e) => e && e.id);
+  if (!incoming.length) return { upserted: 0 };
+  const db = await openDb();
+  let rows = incoming;
+  if (db) {
+    const prev = new Map((await getAll("entities")).map((e) => [e.id, e]));
+    rows = incoming.map((e) => (prev.has(e.id) ? mergeEntity(prev.get(e.id), e) : e));
+  }
+  const n = await putAll("entities", rows);
+  if (!quiet) { graphChanged({ entities: n }); await mirrorSummary(await listBookmarks()); }
+  return { upserted: n };
+}
+
+export async function upsertEdges(edges, { quiet = false } = {}) {
+  const n = await putAll("edges", (edges ?? []).filter((e) => e && e.src && e.dst && e.kind && e.evidence_url), edgeKey);
+  if (!quiet) { graphChanged({ edges: n }); await mirrorSummary(await listBookmarks()); }
+  return { upserted: n };
+}
+
+export async function upsertIdentities(identities) {
+  return { upserted: await putAll("identities", (identities ?? []).filter((i) => i && i.entity_id && i.proof_url), identityKey) };
+}
+
+/** Store a whole {entities, edges, identities?} batch (one import) and announce it once. */
+export async function upsertGraph(g = {}) {
+  const e = await upsertEntities(g.entities, { quiet: true });
+  const d = await upsertEdges(g.edges, { quiet: true });
+  if (g.identities?.length) await upsertIdentities(g.identities);
+  graphChanged({ entities: e.upserted, edges: d.upserted });
+  const s = await mirrorSummary(await listBookmarks());
+  return { entities: e.upserted, edges: d.upserted, total: s.total };
+}
+
+const stripKey = ({ key, ...r }) => r;
+export async function listEntities({ platform = null } = {}) {
+  const all = await getAll("entities");
+  return platform ? all.filter((e) => e.platform === platform) : all;
+}
+export async function listEdges({ kind = null } = {}) {
+  const all = (await getAll("edges")).map(stripKey);
+  return kind ? all.filter((e) => e.kind === kind) : all;
+}
+export async function listIdentities() { return (await getAll("identities")).map(stripKey); }
+
+/**
+ * Derive made_by / maintains edges and maker entities from saved bookmarks (all of them, or `items`) and store them.
+ * Idempotent: running it twice changes nothing. Returns the derivation's counts.
+ */
+export async function hydrateFromBookmarks({ items = null, quiet = false } = {}) {
+  const list = items ?? (await listBookmarks());
+  const g = graphFromBookmarks(list);
+  await upsertEntities(g.entities, { quiet: true });
+  await upsertEdges(g.edges, { quiet: true });
+  if (!quiet) graphChanged({ hydrated: g.artifacts.length });
+  return { artifacts: g.artifacts.length, entities: g.entities.length, edges: g.edges.length, unplaced: g.unplaced.length };
+}
+
+/** Everything the Makers lens needs in one call. */
+export async function loadGraph() {
+  let [bookmarks, entities, edges] = await Promise.all([listBookmarks(), listEntities(), listEdges()]);
+  // A v1 library kept in the localStorage fallback has no graph yet: derive it once, lazily.
+  if (bookmarks.length && !entities.length) {
+    await hydrateFromBookmarks({ items: bookmarks, quiet: true });
+    [entities, edges] = await Promise.all([listEntities(), listEdges()]);
+  }
+  return { bookmarks, entities, edges };
 }
 
 /** Fast, synchronous count for first paint (from the localStorage mirror). */
@@ -105,12 +254,13 @@ export function cachedSummary() {
 }
 
 export async function getSummary() {
-  const s = summarize(await listBookmarks());
+  const s = summarize(await listBookmarks(), await followCount().catch(() => 0));
   lsSet(LS_SUMMARY, JSON.stringify(s));
   return s;
 }
 
 export async function exportJson() {
   const items = await listBookmarks();
-  return JSON.stringify({ app: "taste-atlas", version: 1, exportedAt: new Date().toISOString(), count: items.length, items }, null, 2);
+  const [entities, edges] = await Promise.all([listEntities(), listEdges()]);
+  return JSON.stringify({ app: "taste-atlas", version: 2, schema: "entity.v1", exportedAt: new Date().toISOString(), count: items.length, items, entities, edges }, null, 2);
 }

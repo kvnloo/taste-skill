@@ -45,6 +45,12 @@ const CSS = `
 #ta-evolution .ev-act{display:flex;gap:6px;flex-wrap:wrap}
 #ta-evolution .ev-toast{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:4;padding:7px 14px;border-radius:999px;background:#d7b986;color:#0e1013;font:600 12px "Instrument Sans",system-ui,sans-serif;display:none}
 #ta-evolution .ev-toast.on{display:block}
+#ta-evolution .ev-bloom{position:absolute;left:7px;top:7px;z-index:2;padding:2px 8px;border-radius:999px;background:rgba(14,16,19,.72);border:1px solid #d7b986;color:#d7b986;font:600 9.5px "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.06em;backdrop-filter:blur(6px)}
+#ta-evolution.far .ev-bloom{display:none}
+#ta-evolution .ev-modal{position:absolute;inset:0;z-index:6;display:none;align-items:center;justify-content:center;background:rgba(6,7,9,.86);backdrop-filter:blur(8px)}
+#ta-evolution .ev-modal.on{display:flex}
+#ta-evolution .ev-modal video{max-width:min(92%,1100px);max-height:80%;border-radius:12px;border:1px solid #d7b986;background:#000}
+#ta-evolution .ev-modal button{position:absolute;right:16px;top:14px}
 @media (max-width:640px){#ta-evolution .ev-sel{right:12px;bottom:58px;max-width:none}#ta-evolution .ev-hud h2{font-size:18px}}
 `;
 
@@ -60,38 +66,78 @@ function el(tag, attrs = {}, ...kids) {
   return n;
 }
 
-/** Pure layout: dense pyramid. Founders on top, each generation wrapped into centred rows (wider the deeper it goes),
- *  ordered by the mean x of the parents so each clade stays under its founders. */
-export function layoutNodes(nodes) {
+/** Pure layout: multi-apex pyramidal clades (Florian's Evolution Board). Every bred founder is the apex of its own
+ *  triangle: row 0 = the founder, row 1 = its children fanned underneath, row 2 = grandchildren fanned wider, row 3 = crowned tips.
+ *  Clades sit side by side (wrapped into bands so Fit stays legible). Unbred founders collect on a dead-end shelf.
+ *  `showDead:false` folds leaf specimens that are neither picked nor crowned. */
+export function layoutNodes(nodes, { showDead = true } = {}) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const gens = [...new Set(nodes.map((n) => n.generation))].sort((a, b) => a - b);
-  const pos = new Map();
-  const step = CARD_W + GAP_X, SUB = CARD_H + 64, GEN_GAP = 70;
-  const cols = (gi, count) => Math.min(count, [10, 14, 18, 20][Math.min(gi, 3)]);
-  let y = 0, maxCols = 0;
-  const rows = [];
-  gens.forEach((g, gi) => {
-    const row = nodes.filter((n) => n.generation === g);
-    const want = row.map((n, i) => {
-      const ps = [n.parents?.body, n.parents?.traits].filter(Boolean).map((id) => pos.get(id)?.cx).filter((x) => x != null);
-      return { n, x: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : i };
-    }).sort((a, b) => a.x - b.x);
-    const per = cols(gi, want.length);
-    for (let i = 0; i < want.length; i += per) rows.push({ gi, items: want.slice(i, i + per).map((w) => w.n), per });
-    // positions are assigned after widths are known, but parents need cx now: use provisional centred columns
-    const nrows = Math.ceil(want.length / per);
-    for (let r = 0; r < nrows; r++) {
-      const items = want.slice(r * per, (r + 1) * per);
-      const w = items.length * step - GAP_X;
-      items.forEach((it, i) => pos.set(it.n.id, { x: i * step - w / 2, y: y + r * SUB, cx: i * step - w / 2 + CARD_W / 2 }));
+  const primary = (n) => n.parents?.body ?? n.parents?.traits ?? null;
+  const kids = new Map();
+  for (const n of nodes) { const p = primary(n); if (p && byId.has(p)) { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(n); } }
+  const isDead = (n) => n.status === "alive" && !(kids.get(n.id)?.length);
+  const vis = (n) => showDead || !isDead(n) || !primary(n);
+  const roots = nodes.filter((n) => !(primary(n) && byId.has(primary(n))));
+  const step = CARD_W + GAP_X, SUB = CARD_H + 64, GEN_GAP = 56, BAND_GAP = 110, MAXC = 9;
+  const clades = [], shelf = [];
+  for (const r of roots) {
+    if (!kids.get(r.id)?.length) { shelf.push(r); continue; }
+    const levels = [[r]];
+    for (let d = 0; levels[d]?.length; d++) {
+      const nxt = [];
+      for (const n of levels[d]) for (const c of kids.get(n.id) ?? []) if (vis(c)) nxt.push(c);
+      if (nxt.length) levels.push(nxt); else break;
     }
-    maxCols = Math.max(maxCols, per);
-    y += nrows * SUB + GEN_GAP;
-  });
+    clades.push({ root: r, levels });
+  }
+  const pos = new Map();
+  // lay each clade out in local coordinates (x centred on 0), children ordered by mean parent x so triangles do not tangle
+  for (const c of clades) {
+    let y = 0, half = 0;
+    c.levels.forEach((lv, d) => {
+      let items = lv;
+      if (d > 0) items = lv.map((n, i) => {
+        const ps = [n.parents?.body, n.parents?.traits].filter(Boolean).map((id) => pos.get(id)?.cx).filter((x) => x != null);
+        return { n, x: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : i };
+      }).sort((a, b) => a.x - b.x).map((w) => w.n);
+      const per = Math.min(items.length, MAXC);
+      const nrows = Math.ceil(items.length / per);
+      for (let r = 0; r < nrows; r++) {
+        const row = items.slice(r * per, (r + 1) * per);
+        const w = row.length * step - GAP_X;
+        row.forEach((n, i) => { const x = i * step - w / 2; pos.set(n.id, { x, y: y + r * SUB, cx: x + CARD_W / 2 }); half = Math.max(half, w / 2); });
+      }
+      y += nrows * SUB + GEN_GAP;
+    });
+    c.half = half; c.h = y - GEN_GAP;
+  }
+  // wrap clades into bands
+  const total = clades.reduce((s, c) => s + 2 * c.half * c.h, 0) + shelf.length * step * SUB;
+  const target = Math.max(2 * Math.max(0, ...clades.map((c) => c.half)) + step, Math.sqrt(total * 1.9));
+  let bx = 0, by = 0, bh = 0, maxW = 0;
+  const place = (c) => {
+    const w = 2 * c.half + GAP_X * 2;
+    if (bx > 0 && bx + w > target) { by += bh + BAND_GAP; bx = 0; bh = 0; }
+    for (const lv of c.levels) for (const n of lv) { const p = pos.get(n.id); p.x += bx + c.half; p.y += by; p.cx = p.x + CARD_W / 2; }
+    bx += w + GAP_X * 2; bh = Math.max(bh, c.h + CARD_H); maxW = Math.max(maxW, bx);
+  };
+  clades.forEach(place);
+  // dead-end shelf: unbred founders, tidy grid under the clades
+  const shelfNodes = showDead ? shelf : [];
+  let shelfY = by + bh + BAND_GAP;
+  if (shelfNodes.length) {
+    const per = Math.max(4, Math.min(shelfNodes.length, Math.floor(Math.max(maxW, 6 * step) / step)));
+    shelfNodes.forEach((n, i) => { const x = (i % per) * step, y = shelfY + Math.floor(i / per) * SUB; pos.set(n.id, { x, y, cx: x + CARD_W / 2 }); });
+    bh = (shelfY - by) + Math.ceil(shelfNodes.length / per) * SUB;
+    maxW = Math.max(maxW, per * step);
+  }
   const xs = [...pos.values()].map((p) => p.x);
   const minX = Math.min(...xs);
-  for (const p of pos.values()) p.x -= minX;
-  return { pos, width: Math.max(...[...pos.values()].map((p) => p.x)) + CARD_W, height: y - GEN_GAP + 40, byId };
+  for (const p of pos.values()) { p.x -= minX; p.cx = p.x + CARD_W / 2; }
+  const width = Math.max(...[...pos.values()].map((p) => p.x)) + CARD_W;
+  const height = Math.max(...[...pos.values()].map((p) => p.y)) + CARD_H + 44;
+  const visible = new Set(pos.keys());
+  return { pos, width, height, byId, visible, shelf: shelfNodes.map((n) => n.id) };
 }
 
 export function lineageOf(id, byId, children) {
@@ -107,7 +153,8 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, b
   document.head.append(el("style", { id: "ta-evolution-css", text: CSS }));
   const data = await (await fetch(`${base}evolution/evolution.json`)).json();
   const nodes = data.nodes;
-  const { pos, width, height, byId } = layoutNodes(nodes);
+  let showDead = true;
+  let { pos, width, height, byId } = layoutNodes(nodes, { showDead });
   const children = new Map();
   for (const n of nodes) for (const p of new Set([n.parents?.body, n.parents?.traits].filter(Boolean))) { if (!children.has(p)) children.set(p, []); children.get(p).push(n.id); }
 
@@ -116,10 +163,14 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, b
   svg.setAttribute("class", "ev-edges"); svg.setAttribute("width", width); svg.setAttribute("height", height);
   world.append(svg);
   const img = (n, kind) => `${base}evolution/${kind}/${n.file}.webp`;
-  const edgeEls = [], cardEls = new Map();
+  let edgeEls = [], cardEls = new Map();
 
+  function render() {
+  svg.replaceChildren(); for (const c of world.querySelectorAll(".ev-card")) c.remove();
+  edgeEls = []; cardEls = new Map();
+  svg.setAttribute("width", width); svg.setAttribute("height", height);
   for (const n of nodes) {
-    const p = pos.get(n.id);
+    const p = pos.get(n.id); if (!p) continue;
     for (const pid of new Set([n.parents?.body, n.parents?.traits].filter(Boolean))) {
       const a = pos.get(pid); if (!a) continue;
       const x1 = a.x + CARD_W / 2, y1 = a.y + CARD_H + 26, x2 = p.x + CARD_W / 2, y2 = p.y;
@@ -131,16 +182,19 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, b
     }
   }
   for (const n of nodes) {
-    const p = pos.get(n.id);
+    const p = pos.get(n.id); if (!p) continue;
     const par = [...new Set([n.parents?.body, n.parents?.traits].filter(Boolean))].map((id) => byId.get(id)).filter(Boolean);
     const ph = el("div", { class: "ev-ph" },
       el("img", { class: "ev-main", src: img(n, "thumb"), alt: `${n.name} specimen`, loading: "lazy", decoding: "async", draggable: "false" }),
+      n.video ? el("span", { class: "ev-bloom", text: "▶ BLOOM" }) : null,
       par.length ? el("div", { class: "ev-par" }, ...par.map((q) => el("img", { src: img(q, "tiny"), alt: `parent ${q.name}`, loading: "lazy", draggable: "false" }))) : null,
       el("button", { type: "button", class: "ev-plus", text: "+ new branch", onclick: (e) => { e.stopPropagation(); branch(n); } }));
     const card = el("div", { class: `ev-card ${n.status}`, "data-id": n.id, style: `left:${p.x}px;top:${p.y}px`, onclick: () => select(n.id) }, ph,
       el("div", { class: "ev-meta" }, el("span", { class: "ev-name", text: n.name }), el("span", { class: "ev-pill", text: `G${n.generation} · R${String(n.round).padStart(2, "0")}` })));
     world.append(card); cardEls.set(n.id, card);
   }
+  }
+  render();
 
   const hud = el("div", { class: "ev-hud" }, el("h2", { text: "Evolution Board" }), el("div", { class: "ev-count", text: `${nodes.length} specimens · ${data.generations} generations · ${data.crowned} crowned` }));
   const toast = el("div", { class: "ev-toast", role: "status" });
@@ -160,7 +214,7 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, b
   const apply = () => { world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`; panel.classList.toggle("far", view.k < 0.42); };
   function fit() {
     const r = panel.getBoundingClientRect();
-    const k = Math.min(r.width / (width + 80), r.height / (height + 200));
+    const k = Math.min(r.width / (width + 80), r.height / (height + 170));
     view = { k, x: (r.width - width * k) / 2, y: 70 }; apply();
   }
   function zoomAt(f, cx, cy) {
@@ -198,10 +252,15 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, b
     selBody.textContent = n.blurb;
     selAct.replaceChildren(
       el("button", { type: "button", text: "Save to Library", onclick: () => saveToLibrary([n]) }),
+      n.video ? el("button", { type: "button", class: "ev-playpause", text: "Pause bloom", onclick: (e) => toggleBloom(n, e.currentTarget) }) : null,
       el("button", { type: "button", text: "Open photo", onclick: () => window.open(img(n, "full"), "_blank", "noopener") }),
       el("button", { type: "button", text: "Clear", onclick: () => clearSel() }));
     sel.classList.add("on");
-    if (n.video && n.status === "crowned") playBloom(n);
+    if (n.video) playBloom(n);
+  }
+  function toggleBloom(n, btn) {
+    const v = cardEls.get(n.id)?.querySelector("video"); if (!v) { playBloom(n); btn.textContent = "Pause bloom"; return; }
+    if (v.paused) { v.play?.().catch(() => {}); btn.textContent = "Pause bloom"; } else { v.pause(); btn.textContent = "Play bloom"; }
   }
   function clearSel() {
     selected = null; sel.classList.remove("on");
@@ -223,8 +282,8 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, b
     try {
       await store.upsertBookmarks(list.map((n) => ({
         id: `creature:${n.id}`, sourceApp: SRC, title: `${n.name} (G${n.generation} · R${n.round})`, text: n.blurb,
-        url: new URL(img(n, "full"), location.href).href, importedAt: new Date().toISOString(), collections: ["Creatures"],
-        media: [{ type: "photo", url: new URL(img(n, "thumb"), location.href).href }],
+        url: `evolution/full/${n.file}.webp`, importedAt: new Date().toISOString(), collections: ["Creatures"],
+        media: [{ type: "photo", url: `evolution/thumb/${n.file}.webp` }],
       })));
       say(`${list.length} saved to Library`);
     } catch (e) { say("Save failed"); console.warn(e); }
@@ -232,6 +291,17 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, b
   const saveAll = el("button", { type: "button", text: "Save all to Library", onclick: () => saveAll_() });
   const saveAll_ = () => saveToLibrary(nodes.filter((n) => n.status !== "alive"));
   ctl.prepend(saveAll);
+  const deadBtn = el("button", { type: "button", class: "ev-dead", text: "Dead ends shown", onclick: () => {
+    showDead = !showDead; ({ pos, width, height, byId } = layoutNodes(nodes, { showDead }));
+    deadBtn.textContent = showDead ? "Dead ends shown" : "Dead ends folded"; render(); fit(); selected = null; sel.classList.remove("on");
+  } });
+  ctl.prepend(deadBtn);
+  const modalVideo = el("video", { controls: true, playsinline: true, muted: true, preload: "none", src: `${base}evolution/video/creature_machine_showcase.mp4` });
+  modalVideo.muted = true;
+  const modal = el("div", { class: "ev-modal", role: "dialog", "aria-label": "Showcase film" }, modalVideo,
+    el("button", { type: "button", text: "Close", onclick: () => { modal.classList.remove("on"); modalVideo.pause(); } }));
+  panel.append(modal);
+  ctl.prepend(el("button", { type: "button", class: "ev-showcase", text: "▶ Watch Showcase", onclick: () => { modal.classList.add("on"); modalVideo.play?.().catch(() => {}); } }));
 
   // ?ev=<specimen id | "crowned"> selects a specimen, lights its lineage and zooms the board onto its card.
   function deepLink() {

@@ -158,3 +158,8 @@ html[data-theme="dark"] .btn.solid { color: #0e1013; }
   .strip { grid-auto-columns: 62%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.ident { align-items: center; }
+.ident .own-status { flex: 1 1 100%; margin: 0 0 4px; line-height: 1.45; color: var(--mute); }
+.ident .own-conflict { flex: 1 1 100%; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 12px; color: var(--ink); }
+.ident .own-conflict p { flex: 1 1 100%; margin: 0; line-height: 1.45; }
+.ident .own-conflict button, .ident button[data-act] { border: 1px solid var(--line2); border-radius: 999px; padding: 6px 10px; text-decoration: none; color: var(--ink); background: none; cursor: pointer; }

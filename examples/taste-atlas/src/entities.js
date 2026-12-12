@@ -108,7 +108,9 @@ export function makeEdge(e = {}) {
   if (!EDGE_KINDS.includes(e.kind)) throw new Error(`edge kind must be one of ${EDGE_KINDS.join("|")}`);
   if (!nonEmpty(e.src) || !nonEmpty(e.dst)) throw new Error("edge needs src and dst");
   if (!nonEmpty(e.evidence_url)) throw new Error("edge needs an evidence_url (no evidence, no edge)");
-  return { src: e.src, dst: e.dst, kind: e.kind, evidence_url: e.evidence_url, ts: iso(e.ts) };
+  const out = { src: e.src, dst: e.dst, kind: e.kind, evidence_url: e.evidence_url, ts: iso(e.ts) };
+  if (nonEmpty(e.provenance)) out.provenance = String(e.provenance); // e.g. "user_asserted": a person said so, the platform did not
+  return out;
 }
 
 export const edgeKey = (e) => `${e.kind}|${e.src}|${e.dst}`;
@@ -422,17 +424,32 @@ const PRIVATE_KEY_EXACT = new Set([
 ]);
 const PRIVATE_KEY_PREFIX = [J("warm", "th"), J("out", "reach")];
 /** True when a field name is a private relationship field (warmth*, outreach*, connected_on, …). */
-export const isPrivateField = (k) => { const n = normKey(k); return PRIVATE_KEY_EXACT.has(n) || PRIVATE_KEY_PREFIX.some((p) => n === p || n.startsWith(`${p}_`) || n.startsWith(p)); };
+// A private token anywhere in the name ("nexus_warmth", "contact_outreach_state") is private too, not only a leading one.
+export const isPrivateField = (k) => {
+  const n = normKey(k);
+  return PRIVATE_KEY_EXACT.has(n) || PRIVATE_KEY_PREFIX.some((p) => n.startsWith(p) || n.split("_").includes(p));
+};
 // LinkedIn export column sets: a header row (or a record) carrying these together is a LinkedIn export.
 const LI_COLUMN_SETS = [
   ["first_name", "last_name", "email_address"],
   ["first_name", "last_name", "company", "position"],
   ["conversation_id", "conversation_title", "sender_profile_url"],
 ];
+// Aesthetic palette metrics (src/taste-classifier.js attaches `m: {contrast, density, warmth, kinetic}` to every specimen).
+// "warmth" there is visual colour temperature, not relationship data. It is exempt ONLY as a strictly numeric object stored
+// under the key `m`/`metrics`, whose keys are a subset of the four aesthetic metrics and which pairs warmth with at least one
+// sibling. Anywhere else (bare, top-level, on a person/contact/entity, mixed with other private keys, non-numeric) it stays private.
+const AESTHETIC_KEYS = new Set(["contrast", "density", "warmth", "kinetic"]);
+const isAestheticMetrics = (key, obj) => {
+  if ((key !== "m" && key !== "metrics") || !obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+  const keys = Object.keys(obj);
+  if (!keys.includes("warmth") || keys.length < 2) return false;
+  return keys.every((k) => AESTHETIC_KEYS.has(k) && typeof obj[k] === "number" && Number.isFinite(obj[k]));
+};
 const hasLinkedInColumns = (keys) => { const set = new Set([...keys].map(normKey)); return LI_COLUMN_SETS.some((cols) => cols.every((c) => set.has(c))); };
 const looksJson = (t) => /^\s*[[{]/.test(t);
 
-function findPrivateStructure(value, depth = 0) {
+function findPrivateStructure(value, depth = 0, parentKey = null) {
   if (depth > 12 || value == null) return null;
   if (typeof value === "string") {
     if (value.length > 1 && looksJson(value)) { try { return findPrivateStructure(JSON.parse(value), depth + 1); } catch { /* not JSON */ } }
@@ -441,9 +458,10 @@ function findPrivateStructure(value, depth = 0) {
   if (Array.isArray(value)) { for (const v of value) { const r = findPrivateStructure(v, depth + 1); if (r) return r; } return null; }
   if (typeof value === "object") {
     const keys = Object.keys(value);
+    if (isAestheticMetrics(parentKey, value)) return null;
     if (keys.some(isPrivateField)) return "relationship field";
     if (hasLinkedInColumns(keys)) return "LinkedIn export";
-    for (const k of keys) { const r = findPrivateStructure(value[k], depth + 1); if (r) return r; }
+    for (const k of keys) { const r = findPrivateStructure(value[k], depth + 1, k); if (r) return r; }
   }
   return null;
 }
@@ -460,11 +478,12 @@ function findPrivateCsvHeader(text) {
 }
 
 /** Deep copy with every private relationship field removed, at any depth. Used before anything is serialised. */
-export function stripPrivateFields(value, depth = 0) {
+export function stripPrivateFields(value, depth = 0, parentKey = null) {
   if (depth > 32 || value == null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map((v) => stripPrivateFields(v, depth + 1));
+  if (isAestheticMetrics(parentKey, value)) return { ...value };
   const out = {};
-  for (const [k, v] of Object.entries(value)) if (!isPrivateField(k)) out[k] = stripPrivateFields(v, depth + 1);
+  for (const [k, v] of Object.entries(value)) if (!isPrivateField(k)) out[k] = stripPrivateFields(v, depth + 1, k);
   return out;
 }
 

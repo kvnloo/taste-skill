@@ -47,6 +47,9 @@ async function main() {
   cpSync(join(app, "index.html"), join(dist, "atlas.html"));
   cpSync(join(app, "src"), join(dist, "src"), { recursive: true });
 
+  // Evolution Board specimens (generated photographs, thumbs, bloom clips).
+  if (existsSync(join(app, "public/evolution"))) cpSync(join(app, "public/evolution"), join(dist, "evolution"), { recursive: true });
+
   // Engine: only what the browser loads.
   mkdirSync(join(dist, "engine"), { recursive: true });
   cpSync(join(engine, "src"), join(dist, "engine/src"), { recursive: true });

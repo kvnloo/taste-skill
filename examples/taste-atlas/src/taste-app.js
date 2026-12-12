@@ -8,6 +8,7 @@ import { mountImportSheet } from "./import-sheet.js";
 import { createShellState, isFilm } from "./shell-state.js";
 import { mountFocusDrawer } from "./focus-drawer.js";
 import { mountLibraryView } from "./library-view.js";
+import { mountEvolutionView } from "./evolution-view.js";
 
 const polish = installTasteCanvasPolish();
 let atlasApi = null;
@@ -32,6 +33,7 @@ createAtlasApp({ root: document.body, adapter, base: "./" }).then(async (api) =>
     const drawer = mountFocusDrawer({ shell, store });
     const lens = mountMakersLens(api, { store, shell, drawer });
     mountLibraryView({ shell, drawer, store, registerPanel: lens?.registerPanel });
+    mountEvolutionView({ shell, store }).catch((e) => console.warn("[taste] evolution board unavailable", e));
     window.__tasteShell = shell;
   } catch (e) { console.warn("[taste] shell unavailable", e); }
 });

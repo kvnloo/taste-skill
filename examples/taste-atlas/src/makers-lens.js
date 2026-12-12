@@ -4,6 +4,7 @@
 // plain-language reason, never a guess. Pure grouping is exported for tests; the DOM part lives in mountMakersLens().
 import { graphFromBookmarks, dedupeGraph, attribute, whyText, ME } from "./entities.js";
 import { createShellState, isFilm } from "./shell-state.js";
+import { followedMakers, downloadHandoff } from "./handoff.js";
 
 export const LENS_SOURCES = [
   { id: "all", label: "All" },
@@ -95,6 +96,11 @@ const CSS = `
 #ta-makers .mk-head{padding:14px 16px 10px;border-bottom:1px solid var(--line,#1d2025)}
 #ta-makers h2{margin:0;font:italic 500 22px "Instrument Serif",Georgia,serif;letter-spacing:.2px}
 #ta-makers .mk-sub{margin-top:2px;font:400 11px "IBM Plex Mono",ui-monospace,monospace;color:var(--mute,#9b958b)}
+#ta-makers .mk-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+#ta-makers .mk-tools button{font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--ink,#eee9df);background:transparent;border:1px solid var(--line2,#2a2d33);border-radius:999px;padding:4px 10px;cursor:pointer}
+#ta-makers .mk-tools button:hover{border-color:var(--acc,#e4633c)}
+#ta-makers .mk-tools button:focus-visible{outline:2px solid var(--acc,#e4633c);outline-offset:1px}
+#ta-makers .mk-tools .mk-msg{font:400 11px "IBM Plex Mono",ui-monospace,monospace;color:var(--mute,#9b958b);min-width:0}
 #ta-makers .mk-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 #ta-makers .mk-chip{font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--ink,#eee9df);background:transparent;border:1px solid var(--line2,#2a2d33);border-radius:999px;padding:4px 10px;cursor:pointer}
 #ta-makers .mk-chip small{font:400 10px "IBM Plex Mono",ui-monospace,monospace;color:var(--mute,#9b958b);margin-left:4px}
@@ -126,7 +132,7 @@ const CSS = `
 #ta-makers .mk-u .t{display:block;font:400 12px "Instrument Sans",system-ui,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ta-makers .mk-u details summary{cursor:pointer;font:500 10px "IBM Plex Mono",ui-monospace,monospace;color:var(--acc,#e4633c)}
 #ta-makers .mk-u details p{margin:4px 0 0;font:400 12px/1.45 "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b)}
-@media (max-width:640px){#ta-lens button,#ta-view button{padding:5px 9px;font-size:11px}#ta-makers{border-radius:14px}#ta-makers .mk-arts button.mk-open{min-height:32px}#ta-makers .mk-actions button,#ta-makers .mk-actions a{min-height:36px;display:inline-flex;align-items:center}}
+@media (max-width:640px){#ta-makers .mk-tools button{min-height:36px}#ta-lens button,#ta-view button{padding:5px 9px;font-size:11px}#ta-makers{border-radius:14px}#ta-makers .mk-arts button.mk-open{min-height:32px}#ta-makers .mk-actions button,#ta-makers .mk-actions a{min-height:36px;display:inline-flex;align-items:center}}
 `;
 
 /**
@@ -254,7 +260,17 @@ export function mountMakersLens(api, { store, shell = null, drawer = null } = {}
   const sub = el("div", { class: "mk-sub" });
   const chips = el("div", { class: "mk-chips", role: "group", "aria-label": "Source" });
   const body = el("div", { class: "mk-body" });
-  panel.append(el("div", { class: "mk-head" }, el("h2", { text: "Makers" }), sub, chips), body);
+  // Explicit, user-triggered, ID-only export (taste-atlas.handoff.v1). It downloads a file and talks to nothing.
+  const exportMsg = el("span", { class: "mk-msg", role: "status", "aria-live": "polite" });
+  const exportBtn = el("button", { type: "button", "data-act": "export-maker-ids", text: "Export Maker IDs", title: "Download the public IDs of the makers you follow (taste-atlas.handoff.v1)", onclick: () => {
+    try {
+      const list = followedMakers(data?.raw ?? {});
+      if (!list.length) { exportMsg.textContent = "Follow a maker first."; return; }
+      const out = downloadHandoff(list);
+      exportMsg.textContent = `Exported ${out.entities.length} maker ID${out.entities.length === 1 ? "" : "s"}.`;
+    } catch { exportMsg.textContent = "Could not export."; }
+  } });
+  panel.append(el("div", { class: "mk-head" }, el("h2", { text: "Makers" }), sub, el("div", { class: "mk-tools" }, exportBtn, exportMsg), chips), body);
   document.body.append(viewBar, toggle, themeBtn, panel);
   panels.add(panel);
 

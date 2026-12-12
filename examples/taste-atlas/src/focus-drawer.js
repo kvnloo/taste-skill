@@ -11,6 +11,7 @@
 
 import { libraryRows, makerIndex, relatedWorks, collectionsOf, tidyCollections } from "./library-model.js";
 import { ME } from "./entities.js";
+import { handoffText } from "./handoff.js";
 import { isFilm } from "./shell-state.js";
 
 const text = (v) => (v == null ? "" : String(v));
@@ -20,6 +21,44 @@ const PLATFORM = { x: "X", github: "GitHub", youtube: "YouTube", web: "Web", goo
 export const platformLabel = (p) => PLATFORM[p] ?? (p ? text(p) : "Web");
 
 const brief = (r) => (r ? { id: r.id, title: r.title, technique: r.technique ?? null, maker: r.maker ?? null, source: r.source ?? "" } : null);
+
+// ---------------------------------------------------------------- public open-source context
+
+// Top-level github.com paths that are site pages, not owners.
+const GH_RESERVED = new Set(["about", "apps", "codespaces", "collections", "contact", "customer-stories", "enterprise", "events", "explore", "features", "gist", "issues", "join", "login", "marketplace", "new", "notifications", "organizations", "orgs", "pricing", "pulls", "search", "security", "sessions", "settings", "site", "sponsors", "stars", "topics", "trending", "users", "watching"]);
+// Repo sub-pages that still unambiguously name one repo; anything else under owner/repo/… is not treated as a repo link.
+const GH_SUBPAGES = new Set(["issues", "pull", "pulls", "tree", "blob", "releases", "commits", "commit", "wiki", "discussions", "actions", "stargazers", "forks", "tags", "branches"]);
+const GH_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const GH_REPO = /^[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * Canonical GitHub repo links from a URL, or null. Only `https://github.com/<owner>/<repo>` (optionally `www.`, a trailing
+ * slash, `.git`, or a known repo sub-page) counts. Profiles, org pages, site pages, lookalike hosts (github.com.evil.example,
+ * notgithub.com), userinfo/port tricks and non-https are all rejected. Links are built from owner/repo only, never from
+ * the rest of the input, and are deterministic: nothing is fetched to confirm the pages exist.
+ */
+export function githubRepoLinks(input) {
+  let u;
+  try { u = new URL(String(input)); } catch { return null; }
+  if (u.protocol !== "https:" || u.username || u.password || (u.port && u.port !== "443")) return null;
+  const host = u.hostname.toLowerCase();
+  if (host !== "github.com" && host !== "www.github.com") return null;
+  const parts = u.pathname.split("/").filter(Boolean);
+  if (parts.length < 2 || (parts.length > 2 && !GH_SUBPAGES.has(parts[2].toLowerCase()))) return null;
+  const owner = parts[0];
+  const name = parts[1].replace(/\.git$/i, "");
+  if (!GH_OWNER.test(owner) || GH_RESERVED.has(owner.toLowerCase()) || !GH_REPO.test(name) || name === "." || name === "..") return null;
+  const base = `https://github.com/${owner}/${name}`;
+  return {
+    owner, name, key: `${owner}/${name}`.toLowerCase(), label: `${owner}/${name}`,
+    links: [
+      { label: "Repo", url: base },
+      { label: "Issues", url: `${base}/issues` },
+      { label: "Pull requests", url: `${base}/pulls` },
+      { label: "Contributing", url: `${base}/blob/HEAD/CONTRIBUTING.md` },
+    ],
+  };
+}
 
 /** What kind of thing is this id? "project" | "maker" | "artifact" | null. */
 export function kindOfFocus(id, { bookmarks = [], entities = [], projects = [] } = {}) {
@@ -48,18 +87,40 @@ export function buildFocus(id, data = {}) {
     })
     .map((p) => ({ id: p.id, title: one(p.title), updatedAt: text(p.updatedAt) }));
 
+  // Public GitHub repos this maker is tied to in the user's OWN library: repos they maintain (graph edges) and saved/starred
+  // items attributed to them whose URL is a canonical repo. Deduped by owner/repo. No lookups: pure URL parsing.
+  const ossReposFor = (makerId) => {
+    if (!makerId) return [];
+    const seen = new Map();
+    const add = (url, savedId) => {
+      const r = githubRepoLinks(url);
+      if (!r) return;
+      const cur = seen.get(r.key);
+      if (cur) { if (savedId && !cur.savedId) cur.savedId = savedId; return; }
+      seen.set(r.key, { key: r.key, label: r.label, links: r.links, savedId: savedId ?? null });
+    };
+    for (const x of edges) if (x.kind === "maintains" && x.src === makerId) add(byId.get(x.dst)?.url);
+    for (const r of rows) if (r.makerId === makerId) add(bookmarks.find((b) => text(b.id) === r.id)?.url, r.id);
+    return [...seen.values()];
+  };
+
   if (kind === "artifact") {
     const b = bookmarks.find((x) => text(x.id) === text(id));
     const row = rows.find((r) => r.id === text(id));
     const rel = relatedWorks(rows, row);
     const maker = makers.get(text(id)) ?? null;
+    const ownRepo = githubRepoLinks(b.url);
+    const ossRepos = ossReposFor(maker?.id ?? "");
+    if (ownRepo && !ossRepos.some((r) => r.key === ownRepo.key)) ossRepos.unshift({ key: ownRepo.key, label: ownRepo.label, links: ownRepo.links, savedId: text(id) });
+    const projs = projectsFor([text(id)]);
     return {
       kind: "artifact", id: text(id), title: one(b.title || b.text || b.url || id, 160),
       text: one(b.text, 280), thumb: b.thumb ? text(b.thumb) : null, technique: b.technique ?? null,
       url: https(b.url), source: b.sourceApp ?? b.source ?? "", savedAt: text(b.importedAt ?? b.createdAt ?? ""),
       maker: maker ? { id: maker.id, label: one(maker.label ?? maker.handle ?? maker.id), platform: maker.platform ?? "" } : null,
       related: { sameMaker: rel.sameMaker.map(brief), sameTechnique: rel.sameTechnique.map(brief) },
-      collections: collectionsOf(b), projects: projectsFor([text(id)]),
+      collections: collectionsOf(b), projects: projs,
+      oss: { repos: ossRepos, projects: projs, otherWorks: rel.sameMaker.map(brief) },
     };
   }
 
@@ -78,11 +139,13 @@ export function buildFocus(id, data = {}) {
       .filter((r) => r && https(r.url))
       .map((r) => ({ id: r.id, label: one(r.label ?? r.handle ?? r.id), url: https(r.url), kind: r.kind, platform: r.platform ?? "" }));
     const savedRefIds = rows.filter((r) => r.makerId === e.id).map((r) => r.id);
+    const makerProjects = projectsFor([e.id, ...savedRefIds]);
     return {
-      kind: "maker", id: e.id, label: one(e.label ?? e.handle ?? e.id), platform: e.platform ?? "", handle: one(e.handle, 80),
+      kind: "maker", id: e.id, entityKind: e.kind, label: one(e.label ?? e.handle ?? e.id), platform: e.platform ?? "", handle: one(e.handle, 80),
       url: https(e.url), profiles, repos,
       following: edges.some((x) => x.kind === "follows" && x.src === ME && x.dst === e.id),
-      saved, projects: projectsFor([e.id, ...savedRefIds]),
+      saved, projects: makerProjects,
+      oss: { repos: ossReposFor(e.id), projects: makerProjects, otherWorks: saved },
     };
   }
 
@@ -237,6 +300,52 @@ export function mountFocusDrawer({ shell, store, doc = globalThis.document } = {
         } })) : null));
   }
 
+  // "Open Source & Public Context": only public facts from the user's own library. Repo links are canonical github.com URLs
+  // built by githubRepoLinks (never fabricated); projects open in this same drawer. Other saves by the maker are listed by the
+  // neighbouring "More from this maker" / "Other things you saved" sections (the same data is on `m.oss.otherWorks`).
+  function ossSection(m) {
+    const o = m.oss;
+    if (!o.repos.length && !o.projects.length) {
+      return el(doc, "div", { class: "fd-sec", "data-sec": "oss" }, heading("Open Source & Public Context"), el(doc, "p", { class: "fd-mute", text: "No public repos saved for this yet." }));
+    }
+    return el(doc, "div", { class: "fd-sec", "data-sec": "oss" }, heading("Open Source & Public Context"),
+      o.repos.length ? el(doc, "ul", { class: "fd-list", "data-oss": "repos" }, o.repos.map((r) => el(doc, "li", { class: "fd-item", "data-repo": r.key, style: "flex-direction:column;align-items:flex-start;gap:4px" },
+        el(doc, "span", {}, r.savedId && r.savedId !== m.id ? linkBtn(r.label, r.savedId) : r.label),
+        el(doc, "span", { class: "fd-row" }, r.links.map((l) => link(l.url, l.label)))))) : null,
+      o.projects.length ? el(doc, "div", { class: "fd-sec", style: "margin-top:8px" }, el(doc, "span", { class: "fd-mute", text: m.kind === "maker" ? "Your projects inspired by this maker" : "Your projects inspired by this" }),
+        el(doc, "ul", { class: "fd-list", "data-oss": "projects" }, o.projects.map((p) => el(doc, "li", { class: "fd-item" }, linkBtn(p.title, p.id))))) : null,
+      el(doc, "p", { class: "fd-mute", style: "margin-top:6px;font-size:12px", text: "Public facts from your own library. Nothing here is looked up." }));
+  }
+
+  async function copyText(t) {
+    try { if (globalThis.navigator?.clipboard?.writeText) { await globalThis.navigator.clipboard.writeText(t); return true; } } catch { /* fall through to the legacy path */ }
+    try {
+      const ta = el(doc, "textarea", { "aria-hidden": "true", tabindex: "-1", style: "position:fixed;left:-9999px;top:0;opacity:0" });
+      ta.value = t;
+      doc.body.append(ta);
+      ta.select();
+      const ok = doc.execCommand?.("copy") ?? false;
+      ta.remove();
+      return !!ok;
+    } catch { return false; }
+  }
+
+  // User-triggered only. Copies the single-entity taste-atlas.handoff.v1 JSON for this maker; sends it nowhere.
+  function copyMakerId(m) {
+    const b = el(doc, "button", { type: "button", class: "fd-btn", "data-act": "copy-maker-id", text: "Copy Maker ID", title: "Copy this maker's public ID as handoff JSON" });
+    b.addEventListener("click", async () => {
+      let t = "";
+      try { t = handoffText([{ id: m.id, kind: m.entityKind, platform: m.platform, handle: m.handle, label: m.label, url: m.url }]); } catch { t = ""; }
+      if (!t || !JSON.parse(t).entities.length) { say("This maker has no public ID to copy."); return; }
+      const ok = await copyText(t);
+      b.dataset.state = ok ? "copied" : "failed";
+      b.textContent = ok ? "Copied ✓" : "Copy failed";
+      say(ok ? "Copied the maker ID (taste-atlas.handoff.v1)." : "Could not copy. Your browser blocked clipboard access.");
+      setTimeout(() => { if (b.isConnected) { b.textContent = "Copy Maker ID"; delete b.dataset.state; } }, 1800);
+    });
+    return b;
+  }
+
   const workList = (list) => el(doc, "ul", { class: "fd-list" }, list.map((r) => el(doc, "li", { class: "fd-item" }, linkBtn(r.title, r.id), el(doc, "span", { class: "fd-mute", text: r.technique ?? "" }))));
 
   function artifactView(m) {
@@ -252,6 +361,7 @@ export function mountFocusDrawer({ shell, store, doc = globalThis.document } = {
           : el(doc, "p", { class: "fd-mute", text: "Unplaced: no public maker proof was found for this save." })),
       m.related.sameMaker.length ? el(doc, "div", { class: "fd-sec" }, heading("More from this maker"), workList(m.related.sameMaker)) : null,
       m.related.sameTechnique.length ? el(doc, "div", { class: "fd-sec" }, heading(`More ${m.technique ?? "like this"}`), workList(m.related.sameTechnique)) : null,
+      ossSection(m),
       collectionsEditor(m),
       createProjectForm(m),
     ];
@@ -262,9 +372,10 @@ export function mountFocusDrawer({ shell, store, doc = globalThis.document } = {
       onclick: () => mutate(() => store.setFollow(m.id, !m.following), (r) => (r.status === "no-proof" ? "Can't follow without a public profile link." : r.status === "following" ? "Following." : r.status === "unfollowed" ? "Unfollowed." : "")) });
     return [
       el(doc, "h2", { text: m.label }),
-      el(doc, "div", { class: "fd-row" }, el(doc, "span", { class: "fd-chip", text: platformLabel(m.platform) }), m.handle ? el(doc, "span", { class: "fd-mute", text: m.handle }) : null, follow),
+      el(doc, "div", { class: "fd-row" }, el(doc, "span", { class: "fd-chip", text: platformLabel(m.platform) }), m.handle ? el(doc, "span", { class: "fd-mute", text: m.handle }) : null, follow, m.entityKind !== "repo" ? copyMakerId(m) : null),
       m.profiles.length ? el(doc, "div", { class: "fd-sec" }, heading("Public profiles"), el(doc, "ul", { class: "fd-list" }, m.profiles.map((p) => el(doc, "li", { class: "fd-item" }, link(p.url, p.label), el(doc, "span", { class: "fd-mute", text: new URL(p.url).hostname }))))) : el(doc, "p", { class: "fd-mute", text: "No verified public profile link yet." }),
       el(doc, "div", { class: "fd-sec" }, heading("Other things you saved from this maker"), m.saved.length ? workList(m.saved) : el(doc, "p", { class: "fd-mute", text: "Nothing else saved." })),
+      ossSection(m),
       m.repos.length ? el(doc, "div", { class: "fd-sec" }, heading("Public repos and channels"), el(doc, "ul", { class: "fd-list" }, m.repos.map((r) => el(doc, "li", { class: "fd-item" }, link(r.url, r.label), el(doc, "span", { class: "fd-mute", text: platformLabel(r.platform) }))))) : null,
       createProjectForm(m),
     ];

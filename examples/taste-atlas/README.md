@@ -240,6 +240,54 @@ the board by content (frame titles, picture bytes, card text, nearest same-size 
 its `ink convert` output for both formats. `board.mjs canvas <id> [--ink]`, `export` and `import` do the same from the CLI. Build and
 check: [`canvas/README.md`](canvas/README.md).
 
+## Public collaboration layer (Wave 4A)
+
+Two small features, both built only from public facts in your own imported library.
+
+**Open Source & Public Context (Focus Drawer).** Maker Focus and Artifact Focus gain a section that lists the public
+GitHub repos by that maker which you saved or starred, each with four links: Repo, Issues, Pull requests and
+Contributing. The links are built only from a canonical `https://github.com/<owner>/<repo>` URL you already hold
+(`githubRepoLinks` in `src/focus-drawer.js`). Profile URLs, other hosts, lookalike hosts, userinfo, odd ports and
+non-https URLs are rejected, so nothing is invented. "Contributing" is the conventional path
+(`/blob/HEAD/CONTRIBUTING.md`) and is not checked, so it can 404 on repos without that file. The section also lists your
+own Projects inspired by that maker or item (click opens Project Focus in the same drawer). Other saved works stay in
+the existing "More from this maker" list. Nothing here is looked up.
+
+**Handoff contract `taste-atlas.handoff.v1` (frozen).** A file you export or copy yourself that names the public
+identities you follow, so another tool on your own side can resolve them. It is ID-only:
+
+```json
+{
+  "schema": "taste-atlas.handoff.v1",
+  "exportedAt": "2026-12-12T00:00:00.000Z",
+  "entities": [
+    { "id": "youtube:UCxxxxxxxxxxxxxxxxxxxxxx", "kind": "channel", "platform": "youtube",
+      "handle": "UCxxxxxxxxxxxxxxxxxxxxxx", "label": "Channel name",
+      "url": "https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx", "followed": true }
+  ]
+}
+```
+
+- Exactly those keys, nothing else (`validateHandoff` treats unknown keys as errors). `followed` is always `true`: it
+  records that you chose to hand the maker off, not a relationship.
+- `platform` is `github`, `youtube`, `x` or `web`; `id` is `platform:handle` (lowercase), except a YouTube `UC...`
+  channel id, which keeps its exact case. The `url` is rebuilt from platform and handle, never copied.
+- Every payload goes through `stripPrivateFields` and `assertSafePublicImport`, and the export fails closed if anything
+  private survives.
+- Two explicit buttons, nothing automatic: **Copy Maker ID** (Maker Focus; copies one entity) and **Export Maker IDs**
+  (Makers lens; downloads `taste-atlas-makers.handoff.json` with every maker you follow). There is no third overlay.
+- To change the schema, bump the schema string and the tests together.
+
+**Zero-probing boundary.** `src/` and `api/` never probe, discover, fetch, open a socket to or navigate to localhost,
+127.0.0.1, Tailscale (`ts.net`) or any local service, and the handoff has no knowledge of any private viewer. There are
+no warm intros, mutual relationship scores, outreach readiness, queues or inference. Enforced by
+`scripts/wave4-oss.test.mjs` (source scans) and `e2e/wave4.e2e.mjs`, which fails on any request or WebSocket to a
+private host. Two known exceptions in `api/` are the existing OAuth dev-origin string comparisons
+(`api/_lib/auth.js`, `api/auth/session.js`, `api/auth/providers.js`); they never make a request. `?film=1` is untouched:
+no drawer, Makers lens or handoff controls mount.
+
+Check: `node --test scripts/wave4-*.test.mjs`, then build and `node e2e/wave4.e2e.mjs` (needs Playwright; see the file header).
+
 ## Agents
 
 `scripts/atlas.mjs` turns the atlas into briefs an agent can build a site or UI component from

@@ -1,5 +1,15 @@
+# Deploy-path zero-leak guard: nothing private or non-deployable is ever uploaded to Vercel.
+# (The build allowlist in scripts/build-web.mjs is the second, independent gate.)
 .env*
 node_modules
 dist
 .vercel
 e2e
+canvas
+data
+*.atlas.json
+*.csv
+*.db
+*.sqlite*
+mission*
+Connections.csv

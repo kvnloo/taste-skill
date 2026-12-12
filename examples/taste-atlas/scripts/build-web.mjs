@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { validateDist } from "./zero-leak-rules.mjs";
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(app, "dist");
@@ -51,10 +52,10 @@ async function main() {
   cpSync(join(engine, "src"), join(dist, "engine/src"), { recursive: true });
   cpSync(join(engine, "package.json"), join(dist, "engine/package.json"));
 
-  // The engine and adapter probe optional local-data files. Ship them as JSON `null` (same as "absent" to every reader)
-  // so the static deploy does not log 404s in the console.
-  mkdirSync(join(dist, "data"), { recursive: true });
-  for (const f of ["bookmarks.atlas.json", "sources.atlas.json", "history.atlas.json", "links.atlas.json", "work.atlas.json", "work-links.json"]) writeFileSync(join(dist, "data", f), "null\n");
+  // The engine and adapter probe optional local-data files (`/data/*.atlas.json`, `/share.json`). Hosted mode ships NO data
+  // files at all: vercel.json rewrites `/data/:path*` to this one JSON `null` (same as "absent" to every reader), so the
+  // deploy never contains a *.atlas.json and the console stays free of 404s.
+  writeFileSync(join(dist, "empty.json"), "null\n");
   writeFileSync(join(dist, "share.json"), "null\n");
 
   // Media. The poster is committed; the 5MB+ demo video never is.
@@ -74,7 +75,17 @@ async function main() {
   const eng = JSON.parse(readFileSync(join(engine, "package.json"), "utf8"));
   writeFileSync(join(dist, "build.json"), JSON.stringify({ app: "taste-atlas", engine: `${eng.name}@${eng.version}`, builtAt: new Date().toISOString() }, null, 2));
   const size = (p) => (existsSync(p) ? `${Math.round(statSync(p).size / 1024)}KB` : "missing");
+  // Zero-leak gate: every file in dist/ must be on the allowlist and none may match a forbidden pattern.
+  const { files, problems } = validateDist(dist);
+  log(`dist manifest (${files.length} files):`);
+  const top = new Map();
+  for (const f of files) { const k = f.includes("/") ? `${f.split("/")[0]}/` : f; top.set(k, (top.get(k) ?? 0) + 1); }
+  for (const [k, n] of [...top].sort()) log(`  ${k}${k.endsWith("/") ? ` (${n} files)` : ""}`);
+  if (problems.length) throw new Error(`zero-leak gate failed:\n  - ${problems.join("\n  - ")}`);
+  log("zero-leak gate passed");
   log(`dist ready: index.html ${size(join(dist, "index.html"))}, atlas.html ${size(join(dist, "atlas.html"))}, video ${size(videoOut)}, poster ${size(join(dist, "media/taste-canvas-poster.jpg"))}`);
 }
 
-main().catch((e) => { console.error(`[build-web] ${e.message}`); process.exit(1); });
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error(`[build-web] ${e.message}`); process.exit(1); });
+}

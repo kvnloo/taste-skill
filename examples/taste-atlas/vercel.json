@@ -7,7 +7,8 @@
   "rewrites": [
     { "source": "/atlas", "destination": "/atlas.html" },
     { "source": "/import", "destination": "/index.html" },
-    { "source": "/connect", "destination": "/index.html" }
+    { "source": "/connect", "destination": "/index.html" },
+    { "source": "/data/:path*", "destination": "/empty.json" }
   ],
   "functions": {
     "api/**/*.js": { "maxDuration": 30 }

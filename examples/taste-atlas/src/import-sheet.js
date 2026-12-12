@@ -6,6 +6,7 @@
 import { assertSafePublicImport, detectPrivateImport, LEAK_MESSAGE, isTakeoutSubscriptions, parseTakeoutSubscriptions, parsePastedRefs, parseProfileRef } from "./entities.js";
 import { parseUrlOrJsonInput } from "./taste-classifier.js";
 import { multiSourceSample } from "./sample-bookmarks.js";
+import { seedTrendingDemoIfEmpty } from "./demo-feed.js";
 
 export const ACCEPT = ".csv,.html,.htm,.json,.js,.txt";
 export { LEAK_MESSAGE };
@@ -349,7 +350,8 @@ export function mountImportSheet({ surface = "atlas", store = null } = {}) {
     el("p", { class: "is-p", text: "Everything stays in this browser. Connections are read-only." }),
     el("div", { class: "is-sec" }, el("span", { class: "is-l", text: "Connect" }), conn),
     el("div", { class: "is-sec" }, el("span", { class: "is-l", text: "Try it" }), el("div", { class: "is-row" },
-      el("button", { type: "button", class: "is-btn solid", "data-act": "sample", text: "Load multi-source sample", onclick: () => sample() }))),
+      el("button", { type: "button", class: "is-btn solid", "data-act": "trending-demo", text: "Load trending UI/UX demo", onclick: () => loadDemo() }),
+      el("button", { type: "button", class: "is-btn", "data-act": "sample", text: "Load multi-source sample", onclick: () => sample() }))),
     el("div", { class: "is-sec" }, el("span", { class: "is-l", text: "Drop" }), drop),
     el("div", { class: "is-sec" }, el("span", { class: "is-l", text: "Paste" }), text,
       el("div", { class: "is-row", style: "margin-top:8px" }, el("button", { type: "button", class: "is-btn", "data-act": "paste", text: "Import pasted", onclick: () => paste() }))),
@@ -430,6 +432,11 @@ export function mountImportSheet({ surface = "atlas", store = null } = {}) {
     renderConnectors();
   }
 
+  async function loadDemo() {
+    say("Loading trending UI/UX demo…");
+    const r = await seedTrendingDemoIfEmpty(await getStore(), { force: true });
+    say(`Loaded ${r.bookmarks} trending UI/UX references and ${r.follows} followed makers.`, "ok");
+  }
   async function sample() {
     say("Loading sample…");
     const r = await loadSample(await getStore());

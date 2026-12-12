@@ -13,6 +13,9 @@ import {
 import { THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, theoryById, aiRoleById, surfaceById, surfaceRecipe } from "./first-principles.js";
 import { drawNodeIcon, iconSVG, iconKeyForNode } from "./icons.js";
 import { specimenMarkup, createSpecimenCache } from "./specimen-cache.js";
+import { parseUrlOrJsonInput, classifyBookmark, stableHash } from "./taste-classifier.js";
+import { listBookmarks } from "./bookmark-store.js";
+import { assertSafePublicImport } from "./entities.js";
 
 const RAMPS = {
   contrast: [[70, 92, 110], [95, 211, 220], [255, 214, 102], [255, 110, 150]],
@@ -30,65 +33,68 @@ const DISSECT_PRESETS = [
 
 const getJson = (url) => fetch(url, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 
-// Normalize URLs/JSON/CSV pasted into the inline + Import modal into instant browser-local Taste specimens.
-function parseTasteImport(text) {
-  const s = String(text ?? "").trim();
-  if (!s) return [];
-  try {
-    const j = JSON.parse(s);
-    const arr = Array.isArray(j) ? j : Array.isArray(j.items) ? j.items : Array.isArray(j.refs) ? j.refs : [j];
-    return arr.map((r, i) => toImportedItem(r, i)).filter(Boolean);
-  } catch { /* fall through to line-by-line URL / title parsing */ }
-  const lines = s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  return lines.map((line, i) => {
-    const isUrl = /^https?:\/\//i.test(line);
-    if (isUrl) {
-      let host = line;
-      try { host = new URL(line).hostname.replace(/^www\./, ""); } catch {}
-      return toImportedItem({ title: host, url: line, text: line }, i);
-    }
-    const [title, tech, note] = line.split(/\s*\|\s*|\t/);
-    return toImportedItem({ title, technique: tech, text: note ?? title }, i);
-  }).filter(Boolean);
-}
-
-function toImportedItem(raw, idx) {
-  if (!raw || typeof raw !== "object") return null;
-  const name = String(raw.title ?? raw.name ?? raw.url ?? "").trim();
-  if (!name) return null;
-  const guessTech = (raw.technique && techById.has(raw.technique))
-    ? techById.get(raw.technique)
-    : TECHNIQUES[(name.length + idx) % TECHNIQUES.length];
-  const op = opById[guessTech.op] ?? OPERATIONS[0];
-  const domName = DOMAINS[guessTech.domain]?.name ?? guessTech.domain;
-  const meta = TECH_META[guessTech.id] ?? { variable: "structure", m: { contrast: 60, density: 50, warmth: 50, kinetic: 20 }, also: [] };
+// Normalize URLs/JSON/CSV/HTML/X-archive text dropped or pasted into the Import modal into browser-local Taste
+// specimens. Classification is delegated to taste-classifier.js (deterministic, no network). The result is an Array of
+// items that also carries `{ matched, added }`, the shape radial-atlas expects from `importer.parse`.
+function toImportedItem(c, idx = 0) {
+  if (!c) return null;
+  const t = techById.get(c.technique) ?? TECHNIQUES[0];
+  const op = opById[t.op] ?? OPERATIONS[0];
+  const domName = DOMAINS[t.domain]?.name ?? t.domain;
+  const meta = TECH_META[t.id] ?? { variable: "structure", m: { contrast: 60, density: 50, warmth: 50, kinetic: 20 }, also: [] };
   const vObj = varById[meta.variable] ?? VISUAL_VARIABLES[0];
+  const name = String(c.title ?? c.text ?? c.url ?? t.name).trim().slice(0, 96);
   return {
-    id: raw.id ? `imp-${raw.id}` : `imp-${Date.now().toString(36)}-${idx}`,
+    id: `imp-${c.id ?? `${Date.now().toString(36)}-${idx}`}`,
     kind: "bookmark",
     layer: "ref",
-    name: name.slice(0, 96),
-    sub: `${guessTech.name} · Imported`,
-    path: [[op.id, op.name, OPERATIONS.indexOf(op)], [guessTech.domain, domName, 0], [guessTech.id, guessTech.name, TECHNIQUES.indexOf(guessTech)]],
+    name,
+    sub: `${t.name} \u00b7 Imported`,
+    path: [[op.id, op.name, OPERATIONS.indexOf(op)], [t.domain, domName, 0], [t.id, t.name, TECHNIQUES.indexOf(t)]],
     op: op.id,
-    domain: guessTech.domain,
-    techId: guessTech.id,
-    techName: guessTech.name,
+    domain: t.domain,
+    techId: t.id,
+    techName: t.name,
     variable: meta.variable,
     variableName: vObj.name,
-    family: guessTech.family,
+    family: t.family,
     seed: 1 + (idx % 4),
     animated: false,
-    thumb: raw.thumb ?? raw.image ?? null,
-    hires: raw.hires ?? raw.image ?? raw.thumb ?? null,
-    url: raw.url ?? null,
-    mech: guessTech.mech,
-    ui: guessTech.ui,
+    sourceApp: c.sourceApp ?? "web",
+    imported: true,
+    thumb: c.thumb ?? null,
+    hires: c.hires ?? c.thumb ?? null,
+    quote: c.thumb ? null : (c.text ?? name),
+    author: c.author ?? null,
+    url: c.url ?? null,
+    mech: t.mech,
+    ui: t.ui,
     also: meta.also ?? [],
     m: { ...meta.m },
-    links: raw.url ? [{ label: "Source", url: raw.url }] : [],
-    text: `${name} ${raw.text ?? ""} ${guessTech.name} ${domName} ${vObj.name}`,
+    links: c.url ? [{ label: "Source", url: c.url }] : [],
+    text: `${name} ${c.text ?? ""} ${t.name} ${domName} ${vObj.name}`,
   };
+}
+
+function parseTasteImport(text) {
+  // Same zero-leak membrane as the Import Sheet: the engine's own paste box and file drop land here, and its toast shows
+  // only the fixed LEAK_MESSAGE (never the payload).
+  assertSafePublicImport(text);
+  const s = String(text ?? "").trim();
+  const opts = { importedAt: new Date().toISOString() };
+  let recs;
+  if (!s) recs = [];
+  else if (/^[\[{<]|^window\.YTD\./.test(s) || /<a\s[^>]*href/i.test(s)) recs = parseUrlOrJsonInput(s, opts);
+  else {
+    // Line mode keeps order: URLs / status links go through the classifier, "Title | technique | note" lines are manual specimens.
+    recs = s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).flatMap((line) => {
+      if (/^https?:\/\//i.test(line) || !/\||\t/.test(line)) return parseUrlOrJsonInput(line, opts);
+      const [title, tech, note] = line.split(/\s*\|\s*|\t/);
+      return [classifyBookmark({ id: `manual-${stableHash(line)}`, sourceApp: "web", title, technique: tech, text: note ?? title }, opts)];
+    });
+  }
+  const items = recs.map(toImportedItem).filter(Boolean);
+  return Object.assign(items, { matched: [], added: items });
 }
 
 export function createTasteAdapter({ onImageReady, thumbCacheFactory, namespaceSVGFn } = {}) {
@@ -319,7 +325,7 @@ export function createTasteAdapter({ onImageReady, thumbCacheFactory, namespaceS
   };
 
   async function loadData() {
-    const [bookmarks, sources, history, links, work, workLinks] = MODE
+    let [bookmarks, sources, history, links, work, workLinks] = MODE
       ? [null, await getJson(`./data/${MODE}.atlas.json`), null, null, null, null]
       : await Promise.all([
         getJson("./data/bookmarks.atlas.json"),
@@ -329,6 +335,9 @@ export function createTasteAdapter({ onImageReady, thumbCacheFactory, namespaceS
         getJson("./data/work.atlas.json"),
         getJson("./data/work-links.json"),
       ]);
+    // Merge bookmarks imported on the landing page (IndexedDB) so they appear in the atlas without a server.
+    const imported = await listBookmarks().catch(() => []);
+    if (imported.length) bookmarks = { ...(bookmarks ?? {}), items: [...(bookmarks?.items ?? []), ...imported] };
     catalog = buildTasteCatalog({ bookmarks, sources, history, links, work, workLinks });
     // Sync dynamic facets (e.g., private source layers if present) onto the shared array.
     facets.length = 0;

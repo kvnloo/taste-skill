@@ -10,7 +10,7 @@ const api = (p) => `/s/${id}${p}`;
 const KEY = "taste-canvas-engine";
 const ENGINES = [["excalidraw", "Excalidraw", "Edit here in the browser"], ["ink", "Ink", "Edit in Inkboard on your computer"]];
 const initialEngine = () => { const q = new URLSearchParams(location.search).get("engine"); return ENGINES.some(([k]) => k === q) ? q : localStorage.getItem(KEY) ?? "excalidraw"; };
-const theme = () => { const t = new URLSearchParams(location.search).get("theme") ?? localStorage.getItem("taste-theme"); return t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light"; };
+const theme = () => { const t = new URLSearchParams(location.search).get("theme") ?? (localStorage.getItem("atlas-theme") ?? localStorage.getItem("taste-theme")); return t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light"; };
 const json = async (r) => { if (!r.ok) throw new Error(`${r.status} ${await r.text()}`); return r.json(); };
 const toDataURL = (blob) => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(blob); });
 

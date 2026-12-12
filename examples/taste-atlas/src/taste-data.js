@@ -7,6 +7,8 @@ import {
   THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, TECHNIQUE_THEORY,
   theoryById, aiRoleById, surfaceById, surfaceRecipe,
 } from "./first-principles.js";
+// Circular with taste-classifier.js (it reads TECH_META); both only touch the other's exports at call time.
+import { classifyBookmark } from "./taste-classifier.js";
 
 export const ANIMATED_FAMILIES = new Set(["ease", "stagger", "morph", "parallax", "ticker", "alive"]);
 
@@ -161,6 +163,15 @@ export function buildTasteCatalog({
   if (links?.items?.length) {
     for (const b of links.items) privateRecords.push({ layer: b.layer ?? "web", ...b });
   }
+  // Imported records (X / GitHub / browser / sample) may arrive without a technique: classify, never drop.
+  for (let i = 0; i < privateRecords.length; i++) {
+    const r = privateRecords[i];
+    if (r.technique && tMap.has(r.technique)) continue;
+    if (r.imported || r.sourceApp) {
+      const c = classifyBookmark(r);
+      privateRecords[i] = { ...r, ...c, thumb: r.thumb ?? c.thumb ?? null, layer: r.layer ?? c.layer };
+    }
+  }
   for (const r of privateRecords) {
     if (r.technique && refsByTech.has(r.technique)) refsByTech.get(r.technique).push(r);
   }
@@ -223,7 +234,9 @@ export function buildTasteCatalog({
   }
 
   // 2) Add classified private visual bookmarks (capped sensibly if huge, prioritized by thumb & score)
-  const placedBookmarks = privateRecords.filter((r) => r.technique && tMap.has(r.technique) && (r.thumb || r.image));
+  // Legacy private records still need a visual; imported records are always placed (typographic/schematic fallback).
+  const placedBookmarks = privateRecords.filter((r) => r.technique && tMap.has(r.technique) && (r.thumb || r.image || r.imported || r.sourceApp));
+  const typoFallback = (r) => r.text ?? r.title ?? null;
   const seenIds = new Set(items.map((x) => x.id));
   for (let i = 0; i < Math.min(placedBookmarks.length, 320); i++) {
     const b = placedBookmarks[i];
@@ -268,6 +281,9 @@ export function buildTasteCatalog({
       animated: false,
       thumb: b.thumb ?? b.image ?? null,
       hires: b.hires ?? b.orig ?? b.thumb ?? b.image ?? null,
+      sourceApp: b.sourceApp ?? null,
+      imported: Boolean(b.imported || b.sourceApp),
+      quote: (b.thumb ?? b.image) ? null : typoFallback(b),
       url: b.url ?? null,
       author: b.author ?? null,
       subject: b.subject ?? null,

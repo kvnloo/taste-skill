@@ -19,7 +19,7 @@ export function mountDeck({ step, slide }) {
   const on = () => box.classList.contains("on");
   function draw(s = slide()) {
     if (!s) return close();
-    box.innerHTML = `<img src="${esc(s.shot)}" alt="${esc(s.name)}" draggable="false" />
+    box.innerHTML = `${s.shot ? `<img src="${esc(s.shot)}" alt="${esc(s.name)}" draggable="false" />` : `<p class="dv-empty">${esc(s.name)}: no capture yet</p>`}
       <button class="dv-x" aria-label="Close">×</button>
       <button class="dv-nav prev" data-dv="-1" aria-label="Previous slide"${s.i ? "" : " disabled"}>‹</button>
       <button class="dv-nav next" data-dv="1" aria-label="Next slide"${s.i < s.n - 1 ? "" : " disabled"}>›</button>

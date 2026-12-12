@@ -1,6 +1,18 @@
 data
+# private data never enters git (the zero-leak CI gate also checks this)
+*.atlas.json
+*.csv
+*.db
+*.sqlite*
 # shot.mjs screenshots can show private bookmarks
 /*.png
 
 # canvas build output (npm --prefix canvas run build)
 canvas/dist/
+
+# web build + local deps
+dist/
+node_modules/
+.vercel/
+public/media/*.mp4
+.env*

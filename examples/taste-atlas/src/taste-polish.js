@@ -5,6 +5,8 @@
 //  3) Radial mode: hover/active specimen pills radially offset clear of specimen thumbnails with leader hairlines
 //  4) Right drawer header synchronized with active tab (Dissect, Library, Catalog, Related, Inspect)
 
+import { installAccountPill } from "./taste-account.js";
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -415,6 +417,13 @@ export function installTasteCanvasHook() {
       capturingPills = false;
       return origSave();
     };
+    // Pill capture covers only the run of draws right after the pill font is set. The engine draws the pills last,
+    // so without this the capture flag leaked into the next frame and swallowed its bands and edges until the first save().
+    const origSetTransform = ctx.setTransform.bind(ctx);
+    ctx.setTransform = function (...args) {
+      capturingPills = false;
+      return origSetTransform(...args);
+    };
     ctx.fillRect = function (x, y, w, h) {
       if (!state.inOverlay && x === 0 && y === 0 && state.api?.A?.layoutMode === "tree") {
         rebalanceTreeOps(state.api.A.graph);
@@ -509,6 +518,7 @@ export function installTasteCanvasHook() {
       HTMLCanvasElement.prototype.getContext = origGetContext;
       syncDrawerHeader(api);
       installHeaderObservers(api);
+      installAccountPill(api);
       // Force clean redraw now that api is bound
       api?.A?.redraw?.();
     },

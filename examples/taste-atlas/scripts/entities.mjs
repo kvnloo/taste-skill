@@ -22,6 +22,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { makeArtifact, makeEntity, ENTITY_SCHEMA } from "../src/entities.js";
 
 const LINEAGE = new Set(["reuses", "descends_from", "implements", "renders", "inspired_by", "cites"]);
 const ITEM = { site: "site", page: "page", video: "film" }, ORDER = { site: 0, page: 1, film: 2 };
@@ -163,6 +164,35 @@ export function mergeWork(base, add) {
   if (!base?.products) return add;
   const ids = new Set(add.products.map((p) => p.id)), cids = new Set(add.components.map((c) => c.id));
   return { ...base, products: [...base.products.filter((p) => !ids.has(p.id)), ...add.products], components: [...base.components.filter((c) => !cids.has(c.id)), ...add.components] };
+}
+
+// Additive bridge to entity.v1 (src/entities.js): a traced graph's repo nodes become `repo` entities, its sites, pages
+// and videos become artifacts. Lineage edges are not people, so they are not carried over; made_by stays "unattributed"
+// unless the node names its repo ("owner/name@ref"), then it points at github:owner/name.
+const ARTIFACT_OF = { site: "link", page: "link", video: "video" };
+// "owner/name" when the node says it (GitHub URL or repo "owner/name@ref"); a bare name otherwise.
+const fullRepo = (n) => {
+  const m = /github\.com\/([^/]+)\/([^/#?]+)/.exec(n.url ?? "");
+  if (m) return `${m[1]}/${m[2].replace(/\.git$/, "")}`.toLowerCase();
+  if (n.repo) return String(n.repo).split("@")[0].toLowerCase();
+  return repoOf(n);
+};
+export function toEntityV1(graph, { now } = {}) {
+  const entities = [], artifacts = [], seen = new Set();
+  for (const n of graph?.nodes ?? []) {
+    if (!n?.id) continue;
+    const r = n.type === "repo" || n.repo ? fullRepo(n) : null;
+    if (n.type === "repo" && r) {
+      const e = makeEntity({ kind: "repo", platform: "github", handle: r, label: n.label ?? r, url: r.includes("/") ? `https://github.com/${r}` : "" });
+      if (!seen.has(e.id)) { seen.add(e.id); entities.push(e); }
+    } else if (ARTIFACT_OF[n.type]) {
+      artifacts.push(makeArtifact({
+        id: String(n.id), kind: ARTIFACT_OF[n.type], url: n.url ?? null, title: n.label ?? undefined, saved_at: now,
+        source: n.url ? "web" : "trace", made_by: r ? `github:${r}` : undefined,
+      }));
+    }
+  }
+  return { schema: ENTITY_SCHEMA, entities, artifacts };
 }
 
 // realpath: run through a symlinked path, argv[1] is the link while import.meta.url is the target (the CLI did nothing).

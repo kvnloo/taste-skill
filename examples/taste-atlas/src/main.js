@@ -170,5 +170,5 @@ requestAnimationFrame(frame);
 // First run: no personal data yet, so the atlas is only the taxonomy. Point at the import page.
 function firstRun() {
   const a = document.createElement("a"); a.className = "first-run"; a.href = "/onboard";
-  a.innerHTML = "<b>Make it yours.</b> Bring in your bookmarks, watch history and network →"; document.body.appendChild(a);
+  a.innerHTML = "<b>Make it yours.</b> Bring in your bookmarks and saved work →"; document.body.appendChild(a);
 }

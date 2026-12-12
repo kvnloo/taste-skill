@@ -5,9 +5,11 @@
   "description": "Visual taxonomy and reverse-dissection studio powered by radial-atlas",
   "scripts": {
     "serve": "node scripts/board.mjs serve",
-    "test": "node --test scripts/*.test.mjs"
+    "build": "node scripts/build-web.mjs",
+    "test": "node --test scripts/*.test.mjs",
+    "check:privacy": "node scripts/check-zero-leak.mjs"
   },
   "dependencies": {
-    "atlas-engine": "github:kvnloo/radial-atlas#3e9ba239bfdef716ce18d69b102ce276102ee29b"
+    "atlas-engine": "github:kvnloo/radial-atlas#1f5acb3271ca4812a6140e06520eda5bdc8c28a3"
   }
 }

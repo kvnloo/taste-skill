@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="referrer" content="no-referrer" />
+<title>Taste Atlas · Turn saved bookmarks into a visual craft atlas</title>
+<meta name="description" content="Sign in, import your saved posts, stars and bookmarks, and see them filed across 30 visual techniques in a radial atlas." />
+<link rel="icon" href="data:," />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./src/landing.css" />
+<script>try{var t=JSON.parse(localStorage.getItem("atlas-theme"));if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<header class="bar">
+  <a class="mark" href="/" aria-label="Taste Atlas home">Taste Atlas</a>
+  <nav class="bar-nav" aria-label="Primary">
+    <a class="count-pill" id="count-pill" href="/atlas" title="Saved and followed on this device"><span id="count-n">0</span> saved · <span id="count-f">0</span> following</a>
+    <a class="bar-link" href="/atlas">Explore Atlas</a>
+    <button class="icon-btn" id="theme" type="button" aria-label="Toggle light and dark theme" aria-pressed="false">◐</button>
+    <a class="bar-link gh" href="https://github.com/kvnloo/taste-skill" target="_blank" rel="noopener">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero" id="signin">
+    <div class="hero-copy">
+      <p class="eyebrow">Radial Taste Atlas</p>
+      <h1>Turn saved bookmarks into a visual craft atlas.</h1>
+      <p class="lede">Bring in what you have saved on X, GitHub, YouTube and in your browser. Every item is filed under one of 30 visual techniques, so a pile of links becomes a map you can read.</p>
+      <p class="lede sub">Imports stay on this device. Sign-in only lets the server fetch your saved posts for you.</p>
+
+      <div class="auth" id="auth-stack" role="group" aria-label="Sign in">
+        <button class="prov" data-provider="x" type="button"><span class="glyph" aria-hidden="true">𝕏</span><span class="prov-t"><b>Continue with X</b><i>OAuth 2.0 · imports X bookmarks</i></span><span class="state" data-state></span></button>
+        <button class="prov" data-provider="github" type="button"><span class="glyph" aria-hidden="true">GH</span><span class="prov-t"><b>Continue with GitHub</b><i>Stars &amp; identity</i></span><span class="state" data-state></span></button>
+        <button class="prov" data-provider="google" type="button"><span class="glyph" aria-hidden="true">G</span><span class="prov-t"><b>Continue with Google</b><i>Identity · YouTube subscriptions</i></span><span class="state" data-state></span></button>
+        <button class="prov" data-provider="apple" type="button"><span class="glyph" aria-hidden="true">A</span><span class="prov-t"><b>Continue with Apple</b><i>Identity</i></span><span class="state" data-state></span></button>
+      </div>
+      <p class="auth-note" id="auth-note" role="status" aria-live="polite"></p>
+
+      <section class="sheet" id="setup" hidden aria-labelledby="setup-title">
+        <div class="sheet-head"><h2 id="setup-title">Set up <span id="setup-name">provider</span></h2><button class="icon-btn" id="setup-close" type="button" aria-label="Close setup">×</button></div>
+        <p class="sheet-p">This deployment has no <span id="setup-name2">provider</span> app configured yet. Add it once, then sign-in works for everyone.</p>
+        <dl class="kv">
+          <dt>Callback URL</dt>
+          <dd class="copyrow"><code id="setup-cb"></code><button type="button" class="chip" id="setup-copy">Copy</button></dd>
+          <dt>Environment variables</dt>
+          <dd><ul class="env" id="setup-env"></ul></dd>
+          <dt>Scopes</dt>
+          <dd><code id="setup-scopes"></code></dd>
+        </dl>
+        <p class="sheet-p" id="setup-session" hidden>Also set <code>SESSION_SECRET</code> to a long random string so sessions can be encrypted.</p>
+        <div class="sheet-actions">
+          <button type="button" class="btn solid" id="setup-sample">Try the multi-source sample</button>
+          <a class="btn" href="#import">Drop an X export instead</a>
+        </div>
+      </section>
+    </div>
+
+    <figure class="demo">
+      <div class="frame">
+        <video id="demo" muted loop playsinline autoplay preload="metadata" poster="./media/taste-canvas-poster.jpg" aria-label="Taste Atlas canvas demo">
+          <source src="./media/taste-canvas-demo.mp4" type="video/mp4" />
+        </video>
+        <div class="vctl" id="vctl">
+          <button type="button" id="v-play" aria-label="Pause video">Pause</button>
+          <button type="button" id="v-mute" aria-label="Unmute video" aria-pressed="false">Unmute</button>
+        </div>
+      </div>
+      <figcaption>Taste Atlas · 30 techniques across 6 visual operations</figcaption>
+    </figure>
+  </section>
+
+  <section class="hub" id="import" aria-labelledby="hub-title">
+    <div class="hub-head">
+      <div>
+        <p class="eyebrow">Importer</p>
+        <h2 id="hub-title">Bring your saves in</h2>
+      </div>
+      <div class="ident" id="ident" aria-live="polite"></div>
+    </div>
+
+    <div class="grid">
+      <article class="card" id="card-x" data-connector="x">
+        <header><h3>X bookmarks</h3><span class="badge live">Live</span></header>
+        <div id="x-connected" hidden>
+          <p class="muted" id="x-line">Connected.</p>
+          <div class="bar-track" aria-hidden="true"><div class="bar-fill" id="x-bar"></div></div>
+          <p class="mono" id="x-pages">Page 0 · 0 imported</p>
+          <div class="row"><button type="button" class="btn solid" id="x-load">Import bookmarks</button><button type="button" class="btn" id="x-more" hidden>Load more</button></div>
+          <div class="chips" id="x-chips"></div>
+          <p class="err" id="x-err" role="alert" hidden></p>
+        </div>
+        <div id="x-guest">
+          <p class="muted">Connect X to pull your saved posts 100 at a time, or drop an export file.</p>
+          <div class="row"><button type="button" class="btn solid" data-provider="x" id="x-connect">Connect X</button><button type="button" class="btn" id="x-sample">Try the multi-source sample</button></div>
+        </div>
+        <label class="drop" id="x-drop" tabindex="0"><input type="file" id="x-file" accept=".json,.js,.html,.txt" hidden /><b>Drop X export</b><i>bookmarks.json or twitter-archive bookmark.js</i></label>
+      </article>
+
+      <article class="card" id="card-github" data-connector="github">
+        <header><h3>GitHub stars</h3><span class="badge live">Live</span></header>
+        <div id="gh-connected" hidden>
+          <p class="muted" id="gh-line">Connected.</p>
+          <p class="mono" id="gh-pages">0 imported</p>
+          <div class="row"><button type="button" class="btn solid" id="gh-load">Import stars</button><button type="button" class="btn" id="gh-more" hidden>Load more</button></div>
+          <p class="err" id="gh-err" role="alert" hidden></p>
+        </div>
+        <div id="gh-guest">
+          <p class="muted">Starred repositories become preview cards, filed by topic and language.</p>
+          <div class="row"><button type="button" class="btn solid" data-provider="github" id="gh-connect">Connect GitHub</button></div>
+        </div>
+      </article>
+
+      <article class="card" id="card-youtube" data-connector="youtube">
+        <header><h3>YouTube</h3><span class="badge live">Live</span></header>
+        <div id="yt-connected" hidden>
+          <p class="muted" id="yt-line">Connected.</p>
+          <p class="mono" id="yt-pages">0 channels followed</p>
+          <div class="row"><button type="button" class="btn solid" id="yt-load">Import subscriptions</button><button type="button" class="btn" id="yt-more" hidden>Load more</button></div>
+          <p class="err" id="yt-err" role="alert" hidden></p>
+        </div>
+        <div id="yt-guest">
+          <p class="muted">Channels you subscribe to become makers in the Makers lens. Read-only access, nothing stored on the server.</p>
+          <div class="row"><button type="button" class="btn solid" id="yt-connect">Connect YouTube</button></div>
+        </div>
+        <label class="drop" id="yt-drop" tabindex="0"><input type="file" id="yt-file" accept=".csv" hidden /><b>Drop Takeout subscriptions.csv</b><i>Google Takeout · YouTube · subscriptions</i></label>
+      </article>
+
+      <article class="card" id="card-browser" data-connector="browser">
+        <header><h3>Browser bookmarks</h3><span class="badge live">On device</span></header>
+        <p class="muted">Chrome, Safari, Firefox or Edge export, a JSON list, or a text file of URLs. Parsed locally, nothing is uploaded.</p>
+        <label class="drop" id="b-drop" tabindex="0"><input type="file" id="b-file" accept=".html,.htm,.json,.txt,.csv" multiple hidden /><b>Drop bookmarks file</b><i>.html .json .txt</i></label>
+        <details class="paste"><summary>Paste links or profiles</summary><textarea id="b-text" rows="3" placeholder="https://… one per line, or youtube.com/@channel, github.com/owner, x.com/handle"></textarea><button type="button" class="btn" id="b-paste">Import pasted links</button></details>
+        <p class="fine" id="b-leak"></p>
+      </article>
+    </div>
+
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+
+    <div class="roadmap" aria-label="Connectors on the roadmap"><span class="roadmap-l">Next</span><ul id="roadmap"></ul></div>
+
+    <div class="recent">
+      <div class="recent-head">
+        <h3>Recent imports</h3>
+        <div class="row">
+          <button type="button" class="btn" id="export">Export JSON</button>
+          <button type="button" class="btn danger" id="clear">Clear imports</button>
+          <a class="btn solid" href="/atlas" id="open-atlas">Open in Radial Taste Atlas →</a>
+        </div>
+      </div>
+      <ul class="strip" id="strip"></ul>
+      <p class="empty" id="strip-empty">Nothing imported yet. Try the multi-source sample to see how items are filed.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot"><span>Taste Atlas · open source at <a href="https://github.com/kvnloo/taste-skill" target="_blank" rel="noopener">kvnloo/taste-skill</a></span><span class="mono">Imports live in this browser (IndexedDB)</span></footer>
+<script type="module" src="./src/landing.js"></script>
+</body>
+</html>

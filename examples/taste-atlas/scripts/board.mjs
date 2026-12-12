@@ -260,13 +260,15 @@ function serve() {
   ].find((d) => d && existsSync(join(d, "src/app/app.js")));
   createServer((req, res) => {
     const u = new URL(req.url, LOCAL), m = u.pathname.match(/^\/s\/([a-z0-9-]{4,40})(\/.*)?$/);
-    // One app: atlas (/), library (/library) and boards (/boards, /s/<id>/) share this origin, nav and theme.
-    if (u.pathname === "/" || u.pathname === "/library") return file(res, join(app, "index.html"));
+    // One app: atlas (/), library (/library), history, boards (/boards, /s/<id>/) and import (/onboard) share this origin, nav and theme.
+    if (u.pathname === "/" || u.pathname === "/library" || u.pathname === "/atlas" || u.pathname === "/atlas/" || u.pathname === "/atlas/index.html") return file(res, join(app, "index.html"));
+    if (u.pathname === "/landing" || u.pathname === "/landing/") return file(res, join(app, "landing.html"));
     if (u.pathname === "/boards") return file(res, join(app, "boards.html"));
     if (u.pathname === "/history") return file(res, join(app, "history.html"));
     if (u.pathname === "/onboard") return file(res, join(app, "onboard.html"));
     if (u.pathname.startsWith("/api/onboard")) return onboardApi(req, res, u);
-    if (u.pathname === "/mission") return file(res, join(app, "mission.html"));
+    // The local board has no OAuth: answer the account pill's probe with the signed-out shape api/auth/session.js returns.
+    if (u.pathname === "/api/auth/session") { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({ authenticated: false, user: null, connections: {} })); return; }
     if (u.pathname === "/api/boards") { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(boardList())); return; }
     if (u.pathname === "/api/work-links" && req.method === "POST") {  // atlas: link a post to a work node, or unlink it
       let body = ""; req.on("data", (c) => { body += c; if (body.length > 2048) req.destroy(); });
@@ -282,7 +284,6 @@ function serve() {
         } catch (e) { res.writeHead(400).end(e.message); }
       }); return;
     }
-    if (u.pathname === "/atlas" || u.pathname === "/atlas/" || u.pathname === "/atlas/index.html") { res.writeHead(301, { location: "/" + u.search }).end(); return; }
     // /engine/* serves the radial-atlas engine modules and stylesheet cleanly (local clone, node_modules, or bundled ./engine).
     if (u.pathname.startsWith("/engine/")) {
       if (!engineRoot) return res.writeHead(503, { "content-type": "text/plain" }).end("radial-atlas engine not found. Run npm install or set ATLAS_ENGINE_DIR.");

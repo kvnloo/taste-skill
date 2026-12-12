@@ -113,7 +113,7 @@ export function layoutNodes(nodes, { showDead = true } = {}) {
   }
   // wrap clades into bands
   const total = clades.reduce((s, c) => s + 2 * c.half * c.h, 0) + shelf.length * step * SUB;
-  const target = Math.max(2 * Math.max(0, ...clades.map((c) => c.half)) + step, Math.sqrt(total * 1.9));
+  const target = Math.max(2 * Math.max(0, ...clades.map((c) => c.half)) + step, Math.sqrt(total * 3.4));
   let bx = 0, by = 0, bh = 0, maxW = 0;
   const place = (c) => {
     const w = 2 * c.half + GAP_X * 2;

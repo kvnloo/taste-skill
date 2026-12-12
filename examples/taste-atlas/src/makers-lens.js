@@ -3,6 +3,7 @@
 // plus makers you follow (YouTube subscriptions, pasted profiles). Anything without proof sits in "Unplaced" with a
 // plain-language reason, never a guess. Pure grouping is exported for tests; the DOM part lives in mountMakersLens().
 import { graphFromBookmarks, dedupeGraph, attribute, whyText, ME } from "./entities.js";
+import { createShellState, isFilm } from "./shell-state.js";
 
 export const LENS_SOURCES = [
   { id: "all", label: "All" },
@@ -80,10 +81,11 @@ export function groupMakers({ bookmarks = [], entities = [], edges = [] } = {}, 
 
 // ---- DOM ----------------------------------------------------------------------------------------------------------------
 const CSS = `
-#ta-lens{position:fixed;z-index:59;display:flex;gap:2px;padding:3px;border:1px solid var(--line2,#2a2d33);border-radius:999px;background:var(--panel,rgba(18,20,24,.92));backdrop-filter:blur(8px)}
-#ta-lens button{font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b);background:transparent;border:0;border-radius:999px;padding:6px 12px;cursor:pointer;white-space:nowrap}
-#ta-lens button[aria-pressed="true"]{color:var(--bg,#0e1013);background:var(--ink,#eee9df)}
-#ta-lens button:focus-visible{outline:2px solid var(--acc,#e4633c);outline-offset:1px}
+#ta-lens,#ta-view{position:fixed;z-index:59;display:flex;gap:2px;padding:3px;border:1px solid var(--line2,#2a2d33);border-radius:999px;background:var(--panel,rgba(18,20,24,.92));backdrop-filter:blur(8px)}
+#ta-lens[hidden],#ta-view[hidden]{display:none}
+#ta-lens button,#ta-view button{font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b);background:transparent;border:0;border-radius:999px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+#ta-lens button[aria-pressed="true"],#ta-view button[aria-pressed="true"]{color:var(--bg,#0e1013);background:var(--ink,#eee9df)}
+#ta-lens button:focus-visible,#ta-view button:focus-visible{outline:2px solid var(--acc,#e4633c);outline-offset:1px}
 #ta-theme{position:fixed;z-index:59;display:grid;place-items:center;box-sizing:border-box;width:34px;height:34px;padding:0;border:1px solid var(--line2,#2a2d33);border-radius:999px;background:var(--panel,rgba(18,20,24,.92));color:var(--ink,#eee9df);font:600 15px/1 system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(8px);touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #ta-theme:hover{border-color:var(--acc,#e4633c)}
 #ta-theme:focus-visible{outline:2px solid var(--acc,#e4633c);outline-offset:2px}
@@ -107,9 +109,14 @@ const CSS = `
 #ta-makers .mk-f{flex:none;font:500 10px "IBM Plex Mono",ui-monospace,monospace;color:var(--gold,#d8b25a)}
 #ta-makers .mk-arts{margin:0;padding:0 10px 10px 10px;list-style:none}
 #ta-makers .mk-arts li{display:flex;gap:8px;align-items:baseline;padding:4px 0;border-top:1px dashed var(--line,#1d2025);min-width:0}
-#ta-makers .mk-arts a,#ta-makers .mk-arts span.t{flex:1;min-width:0;color:var(--ink,#eee9df);font:400 12px "Instrument Sans",system-ui,sans-serif;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#ta-makers .mk-arts a:hover{color:var(--acc,#e4633c)}
+#ta-makers .mk-arts a,#ta-makers .mk-arts span.t,#ta-makers .mk-arts button.mk-open{flex:1;min-width:0;color:var(--ink,#eee9df);font:400 12px "Instrument Sans",system-ui,sans-serif;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ta-makers .mk-arts a:hover,#ta-makers .mk-arts button.mk-open:hover{color:var(--acc,#e4633c)}
+#ta-makers .mk-arts button.mk-open{background:transparent;border:0;padding:0;text-align:left;cursor:pointer}
+#ta-makers .mk-arts a.mk-proof{flex:none;color:var(--acc,#e4633c)}
 #ta-makers .mk-arts em{flex:none;font:400 10px "IBM Plex Mono",ui-monospace,monospace;font-style:normal;color:var(--mute,#9b958b)}
+#ta-makers .mk-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:0 10px 10px}
+#ta-makers .mk-actions button,#ta-makers .mk-actions a{background:transparent;border:0;padding:0;cursor:pointer;font:500 11px "IBM Plex Mono",ui-monospace,monospace;color:var(--acc,#e4633c);text-decoration:none}
+#ta-makers .mk-actions button:focus-visible,#ta-makers .mk-arts button.mk-open:focus-visible{outline:2px solid var(--acc,#e4633c);outline-offset:1px}
 #ta-makers .mk-profile{display:inline-block;margin:0 10px 10px;font:500 11px "IBM Plex Mono",ui-monospace,monospace;color:var(--acc,#e4633c);text-decoration:none}
 #ta-makers .mk-empty{padding:18px 8px;font:400 13px/1.5 "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b)}
 #ta-makers .mk-empty a{color:var(--acc,#e4633c)}
@@ -119,7 +126,7 @@ const CSS = `
 #ta-makers .mk-u .t{display:block;font:400 12px "Instrument Sans",system-ui,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ta-makers .mk-u details summary{cursor:pointer;font:500 10px "IBM Plex Mono",ui-monospace,monospace;color:var(--acc,#e4633c)}
 #ta-makers .mk-u details p{margin:4px 0 0;font:400 12px/1.45 "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b)}
-@media (max-width:640px){#ta-lens button{padding:5px 9px;font-size:11px}#ta-makers{border-radius:14px}}
+@media (max-width:640px){#ta-lens button,#ta-view button{padding:5px 9px;font-size:11px}#ta-makers{border-radius:14px}#ta-makers .mk-arts button.mk-open{min-height:32px}#ta-makers .mk-actions button,#ta-makers .mk-actions a{min-height:36px;display:inline-flex;align-items:center}}
 `;
 
 /**
@@ -154,7 +161,7 @@ function el(tag, attrs = {}, ...kids) {
 }
 const safeHref = (u) => (typeof u === "string" && /^https:\/\//i.test(u) ? u : null);
 
-function renderBody(body, data, techName) {
+function renderBody(body, data, techName, drawer = null) {
   body.replaceChildren();
   const { makers, unplaced, counts } = data;
   if (!makers.length && !unplaced.length) {
@@ -173,12 +180,20 @@ function renderBody(body, data, techName) {
       const ul = el("ul", { class: "mk-arts" });
       for (const a of m.artifacts) {
         const href = safeHref(a.url);
-        ul.append(el("li", {}, href ? el("a", { href, target: "_blank", rel: "noopener noreferrer", text: a.title ?? href }) : el("span", { class: "t", text: a.title ?? "Untitled" }), a.technique ? el("em", { text: techName(a.technique) }) : null));
+        const title = a.title ?? href ?? "Untitled";
+        // With the Focus Drawer mounted the title opens it; the proof stays one click away as a separate link.
+        const main = drawer
+          ? el("button", { type: "button", class: "mk-open", "data-id": a.id, text: title, onclick: (e) => drawer.open(a.id, e.currentTarget) })
+          : href ? el("a", { href, target: "_blank", rel: "noopener noreferrer", text: title }) : el("span", { class: "t", text: title });
+        ul.append(el("li", {}, main, drawer && href ? el("a", { class: "mk-proof", href, target: "_blank", rel: "noopener noreferrer", "aria-label": `Open proof for ${title}`, text: "\u2197" }) : null, a.technique ? el("em", { text: techName(a.technique) }) : null));
       }
       card.append(ul);
     }
     const prof = safeHref(m.url);
-    if (prof) card.append(el("a", { class: "mk-profile", href: prof, target: "_blank", rel: "noopener noreferrer", text: "Open profile ↗" }));
+    const actions = el("div", { class: "mk-actions" },
+      drawer ? el("button", { type: "button", "data-act": "open-maker", "data-id": m.id, text: "Open maker", onclick: (e) => drawer.open(m.id, e.currentTarget) }) : null,
+      prof ? el("a", { class: "mk-profile", href: prof, target: "_blank", rel: "noopener noreferrer", text: "Open profile ↗" }) : null);
+    if (actions.childNodes.length) card.append(actions);
     body.append(card);
   }
   if (unplaced.length) {
@@ -192,23 +207,32 @@ function renderBody(body, data, techName) {
   }
 }
 
-/** Mount the toggle + panel over the running atlas. Returns { setLens, refresh } or null under ?film=1. */
-export function mountMakersLens(api, { store } = {}) {
-  if (typeof document === "undefined") return null;
-  const params = new URLSearchParams(location.search);
-  if (params.get("film") === "1" || document.getElementById("ta-lens")) return null;
+/**
+ * Mount the view switch (Atlas | Library), the lens toggle (Technique | Makers), the theme button and the Makers panel over
+ * the running atlas. All of it reads the one shared shell state (?view ?lens ?c ?src). Returns
+ * { setLens, refresh, registerPanel, layout } or null under ?film=1.
+ */
+export function mountMakersLens(api, { store, shell = null, drawer = null } = {}) {
+  if (typeof document === "undefined" || isFilm() || document.getElementById("ta-lens")) return null;
   document.head.append(el("style", { id: "ta-lens-css", text: CSS }));
 
-  let lens = "technique";
-  let source = "all";
+  const ownShell = !shell;
+  const sh = shell ?? createShellState();
+  const unbindSearch = ownShell ? sh.bindSearch() : null;
   let data = null;
   let raf = 0;
   const open = new Set();
+  const panels = new Set();
 
   const toggle = el("div", { id: "ta-lens", role: "group", "aria-label": "Atlas lens" });
   const bTech = el("button", { type: "button", "aria-pressed": "true", text: "Technique", onclick: () => setLens("technique") });
   const bMake = el("button", { type: "button", "aria-pressed": "false", text: "Makers", onclick: () => setLens("makers") });
   toggle.append(bTech, bMake);
+
+  const viewBar = el("div", { id: "ta-view", role: "group", "aria-label": "View" });
+  const bAtlas = el("button", { type: "button", "data-view": "atlas", "aria-pressed": "true", text: "Atlas", onclick: () => sh.set({ view: "atlas" }, { push: true }) });
+  const bLib = el("button", { type: "button", "data-view": "library", "aria-pressed": "false", text: "Library", onclick: () => sh.set({ view: "library" }, { push: true }) });
+  viewBar.append(bAtlas, bLib);
 
   // Theme toggle: the engine owns the theme (api.setTheme persists it as localStorage "atlas-theme"); this is only a
   // visible, touch-sized way to flip it, kept in sync with the command menu, the "t" key and other tabs.
@@ -222,7 +246,7 @@ export function mountMakersLens(api, { store } = {}) {
     // Same convention as the engine's own #theme button: pressed = light, sun for light, half-moon for dark.
     themeBtn.setAttribute("aria-pressed", String(t === "light"));
     themeBtn.title = t === "light" ? "Paper theme on. Switch to Dark" : "Dark theme on. Switch to Paper";
-    themeBtn.textContent = t === "light" ? "\u2600\ufe0e" : "\u25d0";
+    themeBtn.textContent = t === "light" ? "☀︎" : "◐";
   }
   syncTheme();
 
@@ -231,8 +255,10 @@ export function mountMakersLens(api, { store } = {}) {
   const chips = el("div", { class: "mk-chips", role: "group", "aria-label": "Source" });
   const body = el("div", { class: "mk-body" });
   panel.append(el("div", { class: "mk-head" }, el("h2", { text: "Makers" }), sub, chips), body);
-  document.body.append(toggle, themeBtn, panel);
+  document.body.append(viewBar, toggle, themeBtn, panel);
+  panels.add(panel);
 
+  const isMakers = () => sh.state.view === "atlas" && sh.state.lens === "makers";
   const techName = (id) => api?.techById?.get?.(id)?.name ?? String(id).replace(/-/g, " ");
 
   function layout() {
@@ -242,9 +268,15 @@ export function mountMakersLens(api, { store } = {}) {
     const rail = document.getElementById("rail")?.getBoundingClientRect();
     const sheet = document.getElementById("sheet")?.getBoundingClientRect();
     const mobile = vw <= 640;
-    const tw = toggle.offsetWidth || 150, th = toggle.offsetHeight || 32;
-    const bw = themeBtn.offsetWidth || 34, bh = themeBtn.offsetHeight || 34, gap = 6;
-    const gw = tw + gap + bw, gh = Math.max(th, bh);
+    // Visible controls, left to right: [view] [lens unless hidden] [theme].
+    const items = [
+      { n: viewBar, w: viewBar.offsetWidth || 120, h: viewBar.offsetHeight || 32 },
+      ...(toggle.hidden ? [] : [{ n: toggle, w: toggle.offsetWidth || 150, h: toggle.offsetHeight || 32 }]),
+      { n: themeBtn, w: themeBtn.offsetWidth || 34, h: themeBtn.offsetHeight || 34 },
+    ];
+    const gap = 6;
+    const gw = items.reduce((s, i) => s + i.w, 0) + gap * (items.length - 1);
+    const gh = Math.max(...items.map((i) => i.h));
     let left, top, wrapped = false;
     if (mobile) {
       const lo = (brand?.right ?? 150) + 8, hi = (pill?.left ?? vw - 60) - 8;
@@ -263,13 +295,16 @@ export function mountMakersLens(api, { store } = {}) {
     }
     left = Math.round(Math.max(8, Math.min(left, vw - gw - 8)));
     top = Math.round(Math.max(6, top));
-    toggle.style.left = `${left}px`;
-    toggle.style.top = `${top + Math.round((gh - th) / 2)}px`;
-    themeBtn.style.left = `${left + tw + gap}px`;
-    themeBtn.style.top = `${top + Math.round((gh - bh) / 2)}px`;
+    let x = left;
+    for (const i of items) {
+      i.n.style.left = `${x}px`;
+      i.n.style.top = `${top + Math.round((gh - i.h) / 2)}px`;
+      x += i.w + gap;
+    }
 
     const railTop = rail && rail.height ? rail.top : vh - 56;
     const bottom = Math.max(8, Math.round(vh - railTop + 8));
+    let geo;
     if (mobile) {
       // The shared search lives in the engine's bottom sheet. When it is raised (search focused or filled),
       // sit below its search row so #q and its clear button stay usable; at rest, stop above the sheet.
@@ -279,12 +314,13 @@ export function mountMakersLens(api, { store } = {}) {
       const panelTop = raised ? Math.max(headTop, Math.round(dock.bottom + 8)) : headTop;
       const floor = raised ? vh : Math.min(railTop, sheet && sheet.height ? sheet.top : vh);
       const panelBottom = Math.max(8, Math.round(vh - floor + 8));
-      Object.assign(panel.style, { left: "8px", right: "8px", width: "auto", top: `${panelTop}px`, bottom: `${panelBottom}px` });
+      geo = { left: "8px", right: "8px", width: "auto", top: `${panelTop}px`, bottom: `${panelBottom}px` };
     } else {
       const sideSheet = sheet && sheet.width && sheet.left > vw / 2 ? sheet.left : vw;
       const w = Math.max(280, Math.min(440, sideSheet - 14 - 16));
-      Object.assign(panel.style, { left: "14px", right: "auto", width: `${w}px`, top: "64px", bottom: `${bottom}px` });
+      geo = { left: "14px", right: "auto", width: `${w}px`, top: "64px", bottom: `${bottom}px` };
     }
+    for (const p of panels) Object.assign(p.style, geo);
   }
 
   function renderChips() {
@@ -293,23 +329,23 @@ export function mountMakersLens(api, { store } = {}) {
     const allN = Object.values(by).reduce((n, s) => n + s.makers + s.unplaced, 0);
     for (const s of LENS_SOURCES) {
       const n = s.id === "all" ? allN : (by[s.id]?.makers ?? 0) + (by[s.id]?.unplaced ?? 0);
-      chips.append(el("button", { type: "button", class: "mk-chip", "data-source": s.id, "aria-pressed": String(source === s.id), onclick: () => { source = s.id; paint(); } }, s.label, el("small", { text: String(n) })));
+      chips.append(el("button", { type: "button", class: "mk-chip", "data-source": s.id, "aria-pressed": String(sh.state.source === s.id), onclick: () => sh.set({ source: s.id }) }, s.label, el("small", { text: String(n) })));
     }
   }
 
   function paint() {
     if (!data) return;
     const q = (document.getElementById("q")?.value ?? "").trim();
-    const view = filterMakers(groupMakers(data.raw, { source }), q);
+    const view = filterMakers(groupMakers(data.raw, { source: sh.state.source }), q);
     data.counts = groupMakers(data.raw).counts; // chip counts always from the unfiltered set
     const c = view.counts;
     sub.textContent = `${c.makers} makers · ${c.followed} followed · ${c.placed} placed · ${c.unplaced} unplaced`
-      + (q ? ` · ${view.makers.length} matching \u201c${q}\u201d` : "");
+      + (q ? ` · ${view.makers.length} matching “${q}”` : "");
     renderChips();
     for (const d of body.querySelectorAll("details.mk-card[open]")) open.add(d.dataset.maker);
     const keepUnplaced = body.querySelector("#ta-unplaced")?.open;
     const y = body.scrollTop;
-    renderBody(body, view, techName);
+    renderBody(body, view, techName, drawer);
     for (const d of body.querySelectorAll("details.mk-card")) if (open.has(d.dataset.maker)) d.open = true;
     const up = body.querySelector("#ta-unplaced");
     if (up && keepUnplaced) up.open = true;
@@ -324,28 +360,33 @@ export function mountMakersLens(api, { store } = {}) {
     } catch {
       data = { raw: { bookmarks: [], entities: [], edges: [] } };
     }
-    if (lens === "makers") paint();
+    if (isMakers()) paint();
   }
   const schedule = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { refresh(); }); };
 
-  function setLens(next) {
-    lens = next === "makers" ? "makers" : "technique";
+  function sync() {
+    const { view, lens } = sh.state;
+    bAtlas.setAttribute("aria-pressed", String(view === "atlas"));
+    bLib.setAttribute("aria-pressed", String(view === "library"));
     bTech.setAttribute("aria-pressed", String(lens === "technique"));
     bMake.setAttribute("aria-pressed", String(lens === "makers"));
-    panel.classList.toggle("on", lens === "makers");
-    panel.setAttribute("aria-hidden", String(lens !== "makers"));
-    try {
-      const u = new URL(location.href);
-      if (lens === "makers") u.searchParams.set("lens", "makers"); else u.searchParams.delete("lens");
-      history.replaceState(history.state, "", u);
-    } catch { /* ignore */ }
+    toggle.hidden = view === "library";
+    const showMakers = isMakers();
+    panel.classList.toggle("on", showMakers);
+    panel.setAttribute("aria-hidden", String(!showMakers));
     layout();
-    if (lens === "makers") { if (data) paint(); else refresh(); }
+    if (showMakers) { if (data) paint(); else refresh(); }
   }
 
+  /** Switch the lens (and return to the Atlas view). Not pushed to history: it is a mode, not a destination. */
+  function setLens(next) { sh.set({ view: "atlas", lens: next === "makers" ? "makers" : "technique" }); }
+  /** Let another panel (the Library) share this panel's geometry. */
+  function registerPanel(node) { if (node) { panels.add(node); layout(); } }
+
+  const unsub = sh.subscribe(sync);
   addEventListener("resize", layout);
-  // One search box for both lenses: the engine's #q filters techniques, the same text filters makers here.
-  const repaintIfMakers = () => { if (lens === "makers") paint(); };
+  // One search box for every surface: the engine's #q filters techniques, the same text filters makers here.
+  const repaintIfMakers = () => { if (isMakers()) paint(); };
   document.getElementById("q")?.addEventListener("input", repaintIfMakers);
   document.getElementById("clear")?.addEventListener("click", () => setTimeout(repaintIfMakers, 0));
   // "Open Makers" links (the Import Sheet's follows-only CTA) switch the lens in place instead of reloading /atlas.
@@ -371,6 +412,7 @@ export function mountMakersLens(api, { store } = {}) {
     const ro = new ResizeObserver(layout);
     for (const id of ["ta-pill", "sheet", "rail"]) { const n = document.getElementById(id); if (n) ro.observe(n); }
     ro.observe(toggle);
+    ro.observe(viewBar);
     const brandEl = document.querySelector(".top .brand, a.brand");
     if (brandEl) ro.observe(brandEl);
   }
@@ -383,6 +425,10 @@ export function mountMakersLens(api, { store } = {}) {
   requestAnimationFrame(layout);
   setTimeout(layout, 400);
   refresh();
-  if (params.get("lens") === "makers") setLens("makers");
-  return { setLens, refresh, get lens() { return lens; } };
+  sync();
+  return {
+    setLens, refresh, registerPanel, layout,
+    get lens() { return sh.state.lens; },
+    destroy() { unsub(); unbindSearch?.(); },
+  };
 }

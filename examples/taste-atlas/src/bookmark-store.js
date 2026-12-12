@@ -5,15 +5,28 @@
 // Version 2 adds the entity.v1 graph next to the bookmarks: `entities`, `identities` and `edges`. Bookmarks still hold
 // what you saved; the graph holds who made it (proven `made_by`) and who you follow (subscriptions, pasted handles).
 // Existing v1 libraries are hydrated into the graph on first open, so nobody has to re-import.
-import { graphFromBookmarks, edgeKey, isChannelId, channelIdFromUrl, parseProfileRef, stripPrivateFields } from "./entities.js";
+//
+// Version 3 adds `projects` (things you make, kind:"project") and scopes everything to the active library (see
+// library-meta.js). The default library "local-default" keeps the original database and localStorage names, so nothing
+// moves for existing users; any other library gets its own database and keys. Libraries never share rows.
+import { graphFromBookmarks, edgeKey, isChannelId, channelIdFromUrl, parseProfileRef, stripPrivateFields, makeEdge, followEdge, ME } from "./entities.js";
+import { activeLibraryId, DEFAULT_LIBRARY } from "./library-meta.js";
+import { legacyCollections, tidyCollections } from "./library-model.js";
 
-const DB_NAME = "taste-atlas-bookmarks-v1";
-const DB_VERSION = 2;
+const DB_BASE = "taste-atlas-bookmarks-v1";
+const DB_VERSION = 3;
 const STORE = "bookmarks";
 const GRAPH_STORES = ["entities", "identities", "edges"];
+const PROJECTS = "projects";
 const LS_DATA = "taste-atlas:bookmarks:v1";
 const LS_SUMMARY = "taste-atlas:summary:v1";
-const LS_GRAPH = { entities: "taste-atlas:entities:v2", identities: "taste-atlas:identities:v2", edges: "taste-atlas:edges:v2" };
+const LS_GRAPH = { entities: "taste-atlas:entities:v2", identities: "taste-atlas:identities:v2", edges: "taste-atlas:edges:v2", projects: "taste-atlas:projects:v1" };
+const lib = () => activeLibraryId();
+const dbName = (id = lib()) => (id === DEFAULT_LIBRARY ? DB_BASE : `${DB_BASE}:${id}`);
+const scoped = (key, id = lib()) => (id === DEFAULT_LIBRARY ? key : `${key}:lib:${id}`);
+const kData = (id) => scoped(LS_DATA, id);
+const kSummary = (id) => scoped(LS_SUMMARY, id);
+const kGraph = (name, id) => scoped(LS_GRAPH[name], id);
 const identityKey = (i) => `${i.entity_id}|${i.platform ?? ""}|${i.proof_url}`;
 
 const hasIDB = () => { try { return typeof indexedDB !== "undefined" && indexedDB !== null; } catch { return false; } };
@@ -140,25 +153,27 @@ function migrateIdb(db) {
   });
 }
 
-let lsMigrated = false;
+const lsMigrated = new Set();
 function migrateLocal() {
-  if (lsMigrated) return;
-  lsMigrated = true;
-  const m = migrateGraphCase({ bookmarks: lsRead(), entities: lsList(LS_GRAPH.entities), identities: lsList(LS_GRAPH.identities), edges: lsList(LS_GRAPH.edges) });
+  if (lsMigrated.has(lib())) return;
+  lsMigrated.add(lib());
+  const m = migrateGraphCase({ bookmarks: lsRead(), entities: lsList(kGraph("entities")), identities: lsList(kGraph("identities")), edges: lsList(kGraph("edges")) });
   if (!m.renamed.length && !m.changed.bookmarks) return;
   // Write the graph first and the bookmarks last; each write is a whole-array replace of a value computed in one pass.
-  lsSet(LS_GRAPH.entities, JSON.stringify(m.entities));
-  lsSet(LS_GRAPH.identities, JSON.stringify(rekey(m.identities, identityKey)));
-  lsSet(LS_GRAPH.edges, JSON.stringify(rekey(m.edges, edgeKey)));
+  lsSet(kGraph("entities"), JSON.stringify(m.entities));
+  lsSet(kGraph("identities"), JSON.stringify(rekey(m.identities, identityKey)));
+  lsSet(kGraph("edges"), JSON.stringify(rekey(m.edges, edgeKey)));
   lsWrite(m.bookmarks);
 }
 
-let dbPromise = null;
+const dbPromises = new Map(); // one connection per library database
 function openDb() {
   if (!hasIDB()) { migrateLocal(); return Promise.resolve(null); }
-  dbPromise ??= new Promise((resolve) => {
+  const name = dbName();
+  if (dbPromises.has(name)) return dbPromises.get(name);
+  const opened = new Promise((resolve) => {
     let req;
-    try { req = indexedDB.open(DB_NAME, DB_VERSION); } catch { migrateLocal(); resolve(null); return; }
+    try { req = indexedDB.open(name, DB_VERSION); } catch { migrateLocal(); resolve(null); return; }
     let upgradedFrom = null;
     req.onupgradeneeded = (ev) => {
       const db = req.result;
@@ -170,11 +185,12 @@ function openDb() {
       if (!db.objectStoreNames.contains("entities")) db.createObjectStore("entities", { keyPath: "id" }).createIndex("platform", "platform");
       if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities", { keyPath: "key" });
       if (!db.objectStoreNames.contains("edges")) db.createObjectStore("edges", { keyPath: "key" }).createIndex("kind", "kind");
+      if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS, { keyPath: "id" });
     };
     req.onsuccess = async () => {
       const db = req.result;
       // Close politely if another tab upgrades later, instead of blocking it.
-      try { db.onversionchange = () => { db.close(); dbPromise = null; }; } catch { /* ignore */ }
+      try { db.onversionchange = () => { db.close(); dbPromises.delete(name); }; } catch { /* ignore */ }
       // Repair legacy lowercased YouTube ids before anyone reads the graph.
       await migrateIdb(db).catch(() => null);
       resolve(db);
@@ -184,7 +200,15 @@ function openDb() {
     req.onerror = () => { migrateLocal(); resolve(null); };
     req.onblocked = () => { migrateLocal(); resolve(null); };
   });
-  return dbPromise;
+  dbPromises.set(name, opened);
+  return opened;
+}
+
+/** Close this library's connection (used before deleting its database). */
+async function closeDb(id = lib()) {
+  const p = dbPromises.get(dbName(id));
+  dbPromises.delete(dbName(id));
+  try { (await p)?.close(); } catch { /* ignore */ }
 }
 
 const tx = (db, mode, fn, storeName = STORE) => new Promise((resolve, reject) => {
@@ -197,8 +221,8 @@ const tx = (db, mode, fn, storeName = STORE) => new Promise((resolve, reject) =>
   t.onabort = () => reject(t.error);
 });
 
-function lsRead() { try { const v = JSON.parse(lsGet(LS_DATA) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }
-function lsWrite(list) { lsSet(LS_DATA, JSON.stringify(list)); }
+function lsRead() { try { const v = JSON.parse(lsGet(kData()) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }
+function lsWrite(list) { lsSet(kData(), JSON.stringify(list)); }
 
 function lsList(key) { try { const v = JSON.parse(lsGet(key) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }
 
@@ -214,7 +238,7 @@ export function summarize(list, follows = 0) {
 async function followCount() { return (await listEdges({ kind: "follows" })).length; }
 async function mirrorSummary(list) {
   const s = summarize(list, await followCount().catch(() => 0));
-  lsSet(LS_SUMMARY, JSON.stringify(s));
+  lsSet(kSummary(), JSON.stringify(s));
   try { globalThis.dispatchEvent?.(new CustomEvent("taste:bookmarks-changed", { detail: s })); } catch { /* not a browser */ }
   return s;
 }
@@ -234,8 +258,14 @@ export async function listBookmarks({ sourceApp = null } = {}) {
 /** Insert or replace by id. Returns { added, updated, total }. */
 export async function upsertBookmarks(items) {
   const incoming = (items ?? []).filter((b) => b && b.id);
-  const before = new Set((await listBookmarks()).map((b) => b.id));
+  const prevById = new Map((await listBookmarks()).map((b) => [b.id, b]));
+  const before = new Set(prevById.keys());
   const added = incoming.filter((b) => !before.has(b.id)).length;
+  // Re-importing a file must not wipe the collections you filed an item under.
+  for (let i = 0; i < incoming.length; i++) {
+    const old = prevById.get(incoming[i].id);
+    if (old?.collections && !incoming[i].collections) incoming[i] = { ...incoming[i], collections: old.collections };
+  }
   const db = await openDb();
   if (db) await tx(db, "readwrite", (s) => { for (const b of incoming) s.put(b); });
   else { const map = new Map(lsRead().map((b) => [b.id, b])); for (const b of incoming) map.set(b.id, b); lsWrite([...map.values()]); }
@@ -261,33 +291,44 @@ export async function clearSource(sourceApp) {
   return { removed: drop.length, total: s.total };
 }
 
+/** Empty the ACTIVE library: saved items, makers, identities, edges and projects. Other libraries are untouched. */
 export async function clearAll() {
   const db = await openDb();
-  if (db) for (const name of [STORE, ...GRAPH_STORES]) await tx(db, "readwrite", (s) => s.clear(), name);
+  if (db) for (const name of [STORE, ...GRAPH_STORES, PROJECTS]) await tx(db, "readwrite", (s) => s.clear(), name);
   lsWrite([]);
-  for (const k of Object.values(LS_GRAPH)) lsSet(k, "[]");
+  for (const name of Object.keys(LS_GRAPH)) lsSet(kGraph(name), "[]");
   await mirrorSummary([]);
   return { total: 0 };
+}
+
+/** Wipe one library's data entirely (default: the active one) and drop its database. Returns what was removed. */
+export async function deleteLibraryData(id = lib()) {
+  const before = id === lib() ? { items: (await listBookmarks()).length, projects: (await listProjects()).length, entities: (await listEntities()).length, edges: (await listEdges()).length } : null;
+  if (id === lib()) await clearAll();
+  await closeDb(id);
+  if (hasIDB() && id !== DEFAULT_LIBRARY) { try { await new Promise((r) => { const q = indexedDB.deleteDatabase(dbName(id)); q.onsuccess = q.onerror = q.onblocked = () => r(); }); } catch { /* ignore */ } }
+  for (const key of [LS_DATA, LS_SUMMARY, ...Object.values(LS_GRAPH)]) { try { if (id === DEFAULT_LIBRARY) lsSet(key, key === LS_SUMMARY ? "null" : "[]"); else globalThis.localStorage?.removeItem(scoped(key, id)); } catch { /* ignore */ } }
+  return { cleared: true, before };
 }
 
 // ---- entity.v1 graph -------------------------------------------------------------------------------------------------
 async function getAll(name) {
   const db = await openDb();
-  if (!db) return lsList(LS_GRAPH[name]);
+  if (!db) return lsList(kGraph(name));
   return new Promise((resolve) => {
     try { const r = db.transaction(name, "readonly").objectStore(name).getAll(); r.onsuccess = () => resolve(r.result ?? []); r.onerror = () => resolve([]); } catch { resolve([]); }
   });
 }
 async function putAll(name, rows, keyOf) {
-  const keyed = rows.filter(Boolean).map((r) => (name === "entities" ? r : { ...r, key: keyOf(r) }));
+  const keyed = rows.filter(Boolean).map((r) => (name === "entities" || name === PROJECTS ? r : { ...r, key: keyOf(r) }));
   if (!keyed.length) return 0;
   const db = await openDb();
   if (db) await tx(db, "readwrite", (s) => { for (const r of keyed) s.put(r); }, name);
   else {
-    const k = name === "entities" ? (r) => r.id : (r) => r.key;
-    const map = new Map(lsList(LS_GRAPH[name]).map((r) => [k(r), r]));
+    const k = name === "entities" || name === PROJECTS ? (r) => r.id : (r) => r.key;
+    const map = new Map(lsList(kGraph(name)).map((r) => [k(r), r]));
     for (const r of keyed) map.set(k(r), name === "entities" && map.has(r.id) ? mergeEntity(map.get(r.id), r) : r);
-    lsSet(LS_GRAPH[name], JSON.stringify([...map.values()]));
+    lsSet(kGraph(name), JSON.stringify([...map.values()]));
   }
   return keyed.length;
 }
@@ -295,7 +336,8 @@ async function putAll(name, rows, keyOf) {
 const mergeEntity = (prev, next) => ({ ...prev, ...next, unlinked: prev.unlinked === false || next.unlinked === false ? false : next.unlinked ?? prev.unlinked });
 
 async function removeFromGraph({ entityIds = new Set(), artifactIds = new Set() }) {
-  const edges = (await getAll("edges")).filter((e) => entityIds.has(e.src) || entityIds.has(e.dst) || artifactIds.has(e.src));
+  // A project's inspired_by edge points at the artifact or maker that inspired it: when either goes, the edge goes too.
+  const edges = (await getAll("edges")).filter((e) => entityIds.has(e.src) || entityIds.has(e.dst) || artifactIds.has(e.src) || (e.kind === "inspired_by" && artifactIds.has(e.dst)));
   const ids = (await getAll("identities")).filter((i) => entityIds.has(i.entity_id));
   const db = await openDb();
   if (db) {
@@ -304,9 +346,9 @@ async function removeFromGraph({ entityIds = new Set(), artifactIds = new Set() 
     await tx(db, "readwrite", (s) => { for (const i of ids) s.delete(i.key); }, "identities");
   } else {
     const dropE = new Set(edges.map((e) => e.key)), dropI = new Set(ids.map((i) => i.key));
-    lsSet(LS_GRAPH.entities, JSON.stringify(lsList(LS_GRAPH.entities).filter((e) => !entityIds.has(e.id))));
-    lsSet(LS_GRAPH.edges, JSON.stringify(lsList(LS_GRAPH.edges).filter((e) => !dropE.has(e.key))));
-    lsSet(LS_GRAPH.identities, JSON.stringify(lsList(LS_GRAPH.identities).filter((i) => !dropI.has(i.key))));
+    lsSet(kGraph("entities"), JSON.stringify(lsList(kGraph("entities")).filter((e) => !entityIds.has(e.id))));
+    lsSet(kGraph("edges"), JSON.stringify(lsList(kGraph("edges")).filter((e) => !dropE.has(e.key))));
+    lsSet(kGraph("identities"), JSON.stringify(lsList(kGraph("identities")).filter((i) => !dropI.has(i.key))));
   }
 }
 
@@ -385,19 +427,188 @@ export async function loadGraph() {
 
 /** Fast, synchronous count for first paint (from the localStorage mirror). */
 export function cachedSummary() {
-  try { return JSON.parse(lsGet(LS_SUMMARY) ?? "null") ?? { total: 0, bySource: {} }; } catch { return { total: 0, bySource: {} }; }
+  try { return JSON.parse(lsGet(kSummary()) ?? "null") ?? { total: 0, bySource: {} }; } catch { return { total: 0, bySource: {} }; }
 }
 
 export async function getSummary() {
   const s = summarize(await listBookmarks(), await followCount().catch(() => 0));
-  lsSet(LS_SUMMARY, JSON.stringify(s));
+  lsSet(kSummary(), JSON.stringify(s));
   return s;
+}
+
+
+// ---- collections ------------------------------------------------------------------------------------------------------
+/**
+ * One-time (idempotent) read migration: older libraries kept a folder name in `tags`, or a board in `group`. Derive
+ * `collections` from them once and keep the originals untouched, so nothing is lost and a second run changes nothing.
+ */
+export async function migrateLegacyCollections() {
+  const need = (await listBookmarks()).filter((b) => !Array.isArray(b.collections));
+  if (!need.length) return { migrated: 0 };
+  const rows = need.map((b) => ({ ...b, collections: legacyCollections(b) }));
+  const db = await openDb();
+  if (db) await tx(db, "readwrite", (st) => { for (const b of rows) st.put(b); });
+  else { const map = new Map(lsRead().map((b) => [b.id, b])); for (const b of rows) map.set(b.id, b); lsWrite([...map.values()]); }
+  graphChanged({ collections: rows.length });
+  return { migrated: rows.length, withCollection: rows.filter((b) => b.collections.length).length };
+}
+
+/** Replace an item's collection tags (a saved item or a project). */
+export async function setCollections(id, collections) {
+  const next = tidyCollections(collections);
+  const project = (await getAll(PROJECTS)).find((p) => p.id === id);
+  if (project) { await putAll(PROJECTS, [{ ...project, collections: next, updatedAt: nowIso() }]); graphChanged({ projects: 1 }); return next; }
+  const b = (await listBookmarks()).find((x) => String(x.id) === String(id));
+  if (!b) return null;
+  const row = { ...b, collections: next };
+  const db = await openDb();
+  if (db) await tx(db, "readwrite", (st) => { st.put(row); });
+  else { const map = new Map(lsRead().map((x) => [x.id, x])); map.set(row.id, row); lsWrite([...map.values()]); }
+  graphChanged({ collections: 1 });
+  return next;
+}
+
+// ---- projects: things you make, and what inspired them ----------------------------------------------------------------
+const nowIso = () => new Date().toISOString();
+export const newProjectId = () => `project:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const httpUrl = (v) => { try { const u = new URL(String(v ?? "").trim()); return u.protocol === "http:" || u.protocol === "https:" ? u.href : ""; } catch { return ""; } };
+const oneLine = (v, max) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+
+async function dropEdges(pred) {
+  const doomed = (await getAll("edges")).filter(pred);
+  if (!doomed.length) return 0;
+  const db = await openDb();
+  if (db) await tx(db, "readwrite", (st) => { for (const e of doomed) st.delete(e.key); }, "edges");
+  else { const drop = new Set(doomed.map((e) => e.key)); lsSet(kGraph("edges"), JSON.stringify(lsList(kGraph("edges")).filter((e) => !drop.has(e.key)))); }
+  return doomed.length;
+}
+
+/** A project with its inspirations read back from the edges (the edge is the truth, so nothing can dangle). */
+function withInspirations(p, edges) {
+  const mine = edges.filter((e) => e.kind === "inspired_by" && e.src === p.id);
+  return { ...p, inspiredBy: mine.map((e) => e.dst), inspirations: mine.map((e) => ({ id: e.dst, evidence_url: e.evidence_url, provenance: e.provenance ?? "user_asserted" })) };
+}
+
+export async function listProjects() {
+  const [rows, edges] = await Promise.all([getAll(PROJECTS), listEdges({ kind: "inspired_by" })]);
+  return rows.filter((p) => p && p.kind === "project" && (p.libraryId ?? lib()) === lib())
+    .map((p) => withInspirations(p, edges))
+    .sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
+}
+export async function getProject(id) { return (await listProjects()).find((p) => p.id === id) ?? null; }
+
+/**
+ * Create or update a project. Inspirations are managed separately (addInspiration / removeInspiration) so every
+ * inspired_by edge carries real evidence.
+ */
+export async function saveProject(input = {}) {
+  const title = oneLine(input.title, 140);
+  if (!title) throw new Error("a project needs a title");
+  const prev = input.id ? (await getAll(PROJECTS)).find((p) => p.id === input.id) : null;
+  const now = nowIso();
+  const rec = {
+    id: prev?.id ?? input.id ?? newProjectId(), kind: "project", libraryId: lib(), title,
+    notes: String(input.notes ?? prev?.notes ?? "").slice(0, 4000),
+    repoUrl: input.repoUrl !== undefined ? httpUrl(input.repoUrl) : prev?.repoUrl ?? "",
+    liveUrl: input.liveUrl !== undefined ? httpUrl(input.liveUrl) : prev?.liveUrl ?? "",
+    collections: tidyCollections(input.collections ?? prev?.collections ?? []),
+    draftRefs: prev?.draftRefs ?? [],
+    createdAt: prev?.createdAt ?? now, updatedAt: now,
+  };
+  await putAll(PROJECTS, [rec]);
+  graphChanged({ projects: 1 });
+  return getProject(rec.id);
+}
+
+/** Look a saved item or maker up by id and say what URL (if any) proves it. */
+async function resolveRef(refId) {
+  const id = String(refId ?? "");
+  const b = (await listBookmarks()).find((x) => String(x.id) === id);
+  if (b) return { id, kind: "artifact", title: b.title ?? b.url ?? id, url: httpUrl(b.url) };
+  const e = (await listEntities()).find((x) => x.id === id);
+  if (e) return { id, kind: "entity", title: e.label ?? e.handle ?? id, url: httpUrl(e.url) };
+  return null;
+}
+
+/**
+ * "This project was inspired by <saved item or maker>". With a canonical URL we write an inspired_by edge whose
+ * evidence_url is that URL and provenance is user_asserted. Without one we keep a local draft reference on the project
+ * instead: an edge never gets a made-up or empty evidence_url.
+ */
+export async function addInspiration(projectId, refId, { note = "" } = {}) {
+  const p = (await getAll(PROJECTS)).find((x) => x.id === projectId);
+  if (!p) return { status: "no-project" };
+  const ref = await resolveRef(refId);
+  if (!ref) return { status: "missing" };
+  if (ref.url) {
+    const edge = makeEdge({ src: p.id, dst: ref.id, kind: "inspired_by", evidence_url: ref.url, ts: nowIso(), provenance: "user_asserted" });
+    await upsertEdges([edge], { quiet: true });
+    await putAll(PROJECTS, [{ ...p, draftRefs: (p.draftRefs ?? []).filter((d) => d.ref_id !== ref.id), updatedAt: nowIso() }]);
+    graphChanged({ projects: 1, edges: 1 });
+    return { status: "edge", edge };
+  }
+  const draft = { ref_id: ref.id, ref_kind: ref.kind, title: oneLine(ref.title, 140), note: oneLine(note, 280), createdAt: nowIso() };
+  const draftRefs = [...(p.draftRefs ?? []).filter((d) => d.ref_id !== ref.id), draft];
+  await putAll(PROJECTS, [{ ...p, draftRefs, updatedAt: nowIso() }]);
+  graphChanged({ projects: 1 });
+  return { status: "draft", draft };
+}
+
+export async function removeInspiration(projectId, refId) {
+  const p = (await getAll(PROJECTS)).find((x) => x.id === projectId);
+  if (!p) return { removed: 0 };
+  const gone = await dropEdges((e) => e.kind === "inspired_by" && e.src === projectId && e.dst === String(refId));
+  const draftRefs = (p.draftRefs ?? []).filter((d) => d.ref_id !== String(refId));
+  const drafts = (p.draftRefs ?? []).length - draftRefs.length;
+  if (drafts) await putAll(PROJECTS, [{ ...p, draftRefs, updatedAt: nowIso() }]);
+  graphChanged({ projects: 1, edges: gone });
+  return { removed: gone + drafts };
+}
+
+/** Delete a project and every edge it owns (no dangling inspired_by). */
+export async function deleteProject(projectId) {
+  const edges = await dropEdges((e) => e.src === projectId || e.dst === projectId);
+  const db = await openDb();
+  if (db) await tx(db, "readwrite", (st) => { st.delete(projectId); }, PROJECTS);
+  else lsSet(kGraph("projects"), JSON.stringify(lsList(kGraph("projects")).filter((p) => p.id !== projectId)));
+  graphChanged({ projects: 1, edges });
+  return { deleted: true, edges };
+}
+
+/** Projects whose inspired_by edge points at this saved item or maker. */
+export async function projectsInspiredBy(refId) {
+  const id = String(refId);
+  return (await listProjects()).filter((p) => p.inspiredBy.includes(id) || p.draftRefs?.some((d) => d.ref_id === id));
+}
+
+/** Is the maker followed? (A `follows` edge from you with a proof URL.) */
+export async function isFollowing(entityId) {
+  const id = String(entityId);
+  return (await listEdges({ kind: "follows" })).some((e) => e.src === ME && e.dst === id);
+}
+
+/**
+ * Follow / unfollow a maker. Following needs a public proof URL (the entity's own profile), so an entity without
+ * one returns {status:"no-proof"} instead of writing an unevidenced edge.
+ */
+export async function setFollow(entityId, on = true) {
+  const id = String(entityId);
+  if (!on) {
+    const n = await dropEdges((e) => e.kind === "follows" && e.src === ME && e.dst === id);
+    if (n) graphChanged({ edges: n });
+    return { status: "unfollowed", removed: n };
+  }
+  const entity = (await listEntities()).find((e) => e.id === id);
+  if (!entity) return { status: "missing" };
+  if (!entity.url) return { status: "no-proof" };
+  await upsertEdges([followEdge(entity)]);
+  return { status: "following" };
 }
 
 export async function exportJson() {
   const items = await listBookmarks();
-  const [entities, edges] = await Promise.all([listEntities(), listEdges()]);
+  const [entities, edges, projects] = await Promise.all([listEntities(), listEdges(), listProjects()]);
   // Defence in depth: private relationship fields can never reach an export, even if something wrote them to the store.
-  const out = stripPrivateFields({ app: "taste-atlas", version: 2, schema: "entity.v1", exportedAt: new Date().toISOString(), count: items.length, items, entities, edges });
+  const out = stripPrivateFields({ app: "taste-atlas", version: 2, schema: "entity.v1", exportedAt: new Date().toISOString(), count: items.length, items, entities, edges, projects });
   return JSON.stringify(out, null, 2);
 }

@@ -4,6 +4,7 @@
 // goes through the same guarded import path as the Import Sheet (LinkedIn / relationship data refused, generic errors).
 import { cachedSummary, getSummary } from "./bookmark-store.js";
 import { ingestFiles, ingestText, summarizeResults } from "./import-sheet.js";
+import { syncSession, settlePending, disconnectProvider, signOut, clearLibrary, boundaryStatus, sessionAccounts } from "./library-ownership.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const getJson = (u) => fetch(u, { cache: "no-store", credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -89,4 +90,82 @@ export function installAccountPill(api) {
     // Reload so the adapter merges the persisted bookmarks and follows into the catalog.
     setTimeout(() => location.reload(), 900);
   });
+}
+
+// ---------- Explicit library ownership UI ----------
+// One local library per explicit context; accounts are attached deliberately. A different account for a provider that is
+// already attached (or an account another library owns) is NEVER merged: it is shown here as a choice.
+
+const acctName = (a) => `${a.provider}${a.handle ? ` ${String(a.handle).startsWith("@") ? a.handle : "@" + a.handle}` : ""}`;
+
+function node(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const k of kids) if (k) n.append(k);
+  return n;
+}
+
+/** Describe a pending conflict in plain words and the explicit choices it offers. Pure: unit-tested. */
+export function conflictChoices(p) {
+  if (p.status === "owned-elsewhere") {
+    return {
+      text: `${acctName(p)} already belongs to another library on this device. Nothing was merged.`,
+      choices: [["switch", "Switch to that library"], ["separate", "Open it as its own library"]],
+    };
+  }
+  return {
+    text: `This library is attached to ${acctName(p.existing ?? p)}, but you signed in as ${acctName(p)}. Nothing was merged.`,
+    choices: [["separate", "Start a separate library for it"], ["replace", `Replace ${p.provider} in this library`]],
+  };
+}
+
+/**
+ * Render the ownership panel into `box`: library boundary status, one chip per signed-in provider with its own Disconnect,
+ * pending account conflicts as explicit choices, Sign out (keep or clear the local library) and Clear library.
+ * `onChange` runs after any action that changed state (the caller reloads or re-renders).
+ */
+export function renderOwnership(box, session, { onChange = () => {}, say = () => {}, fetchImpl, confirmFn = (m) => globalThis.confirm?.(m) } = {}) {
+  box.replaceChildren();
+  const signedIn = sessionAccounts(session);
+  const sync = signedIn.length ? syncSession(session) : { attached: [], already: [], pending: [] };
+  const st = boundaryStatus();
+  box.append(node("p", { class: "own-status", "data-own": "status", text: st.text }));
+
+  for (const p of sync.pending) {
+    const c = conflictChoices(p);
+    box.append(node("div", { class: "own-conflict", role: "group", "data-own": "conflict", "data-provider": p.provider },
+      node("p", { text: c.text }),
+      ...c.choices.map(([choice, label]) => node("button", { type: "button", "data-choice": choice, text: label, onclick: () => { settlePending(choice, p); say(`Done: ${label.toLowerCase()}.`); onChange(); } }))));
+  }
+
+  const pendingProviders = new Set(sync.pending.map((p) => p.provider));
+  for (const a of signedIn) {
+    if (pendingProviders.has(a.provider)) continue;
+    box.append(node("span", { class: "who", "data-own": "account", "data-provider": a.provider }, node("i"), acctName(a), " ",
+      node("button", { type: "button", "data-act": "disconnect", text: "Disconnect", title: "Detach this account. Your saves stay on this device.",
+        onclick: async () => { await disconnectProvider(a.provider, { fetchImpl }); say(`Disconnected ${a.provider}. Your saves stay on this device.`); onChange(); } })));
+  }
+
+  if (signedIn.length) {
+    box.append(node("button", { type: "button", "data-act": "sign-out", text: "Sign out (keep my saves here)",
+      onclick: async () => { await signOut({ keepLocal: true, fetchImpl }); say("Signed out. Your saves stay on this device."); onChange(); } }));
+    box.append(node("button", { type: "button", "data-act": "sign-out-clear", text: "Sign out and clear this device",
+      onclick: async () => {
+        if (!confirmFn("Sign out and delete every save, entity and project in this library from this device?")) return;
+        await signOut({ keepLocal: false, fetchImpl }); say("Signed out and cleared this device."); onChange();
+      } }));
+  }
+  if (st.accounts.length || signedIn.length) {
+    box.append(node("button", { type: "button", "data-act": "clear-library", text: "Clear library",
+      onclick: async () => {
+        if (!confirmFn("Delete every save, entity and project in this library from this device?")) return;
+        await clearLibrary(); say("Library cleared."); onChange();
+      } }));
+  }
+  return { sync, status: st };
 }

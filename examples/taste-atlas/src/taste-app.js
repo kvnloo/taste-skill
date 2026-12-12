@@ -5,6 +5,9 @@ import { createTasteAdapter } from "./taste-adapter.js";
 import { installTasteCanvasPolish } from "./taste-polish.js";
 import { mountMakersLens } from "./makers-lens.js";
 import { mountImportSheet } from "./import-sheet.js";
+import { createShellState, isFilm } from "./shell-state.js";
+import { mountFocusDrawer } from "./focus-drawer.js";
+import { mountLibraryView } from "./library-view.js";
 
 const polish = installTasteCanvasPolish();
 let atlasApi = null;
@@ -14,15 +17,21 @@ const adapter = createTasteAdapter({
   onImageReady: () => atlasApi?.A?.redraw?.(),
 });
 
-// Support /library opening directly in visual mosaic mode when no explicit list/grid hash is set.
-if (location.pathname === "/library" && !location.hash) {
-  try { localStorage.setItem("taste-atlas:libMode", "grid"); } catch {}
-}
-
-createAtlasApp({ root: document.body, adapter, base: "./" }).then((api) => {
+createAtlasApp({ root: document.body, adapter, base: "./" }).then(async (api) => {
   atlasApi = api;
   polish.attach(api);
-  // Both return null under ?film=1 so recorded films keep the bare engine surface.
-  try { mountMakersLens(api); } catch (e) { console.warn("[taste] makers lens unavailable", e); }
+  // Every Wave 3 surface returns null under ?film=1, so recorded films keep the bare engine surface.
   try { mountImportSheet({ surface: "atlas" }); } catch (e) { console.warn("[taste] import sheet unavailable", e); }
+  if (isFilm()) return;
+  // One shared shell: ?view ?lens ?focus ?c ?src ?sort ?tab, plus the engine's #q search box.
+  // Two primary views (Atlas | Library) and two overlays (Import Sheet, Focus Drawer).
+  try {
+    const store = await import("./bookmark-store.js");
+    const shell = createShellState();
+    shell.bindSearch();
+    const drawer = mountFocusDrawer({ shell, store });
+    const lens = mountMakersLens(api, { store, shell, drawer });
+    mountLibraryView({ shell, drawer, store, registerPanel: lens?.registerPanel });
+    window.__tasteShell = shell;
+  } catch (e) { console.warn("[taste] shell unavailable", e); }
 });

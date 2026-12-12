@@ -182,6 +182,12 @@ export function sessionCookie(session, req, env = process.env, now = Date.now())
   const origin = requestOrigin(req, env);
   return serializeCookie(SESSION_COOKIE, sealJson(session, { env, origin, purpose: "session", now }), { maxAge: SESSION_TTL_S, secure: isSecure(origin) });
 }
+/** A copy of `session` without one provider's connection (the other providers stay signed in). */
+export function withoutConnection(session, providerId) {
+  const connections = { ...(session?.connections ?? {}) };
+  delete connections[String(providerId ?? "").toLowerCase()];
+  return { ...(session ?? { v: 1 }), v: 1, connections };
+}
 export const clearSessionCookie = (req, env = process.env) => serializeCookie(SESSION_COOKIE, "", { maxAge: 0, secure: isSecure(requestOrigin(req, env)) });
 export const clearTxCookie = (req, env = process.env) => serializeCookie(TX_COOKIE, "", { maxAge: 0, secure: isSecure(requestOrigin(req, env)) });
 
@@ -228,6 +234,8 @@ export function publicSession(session) {
     if (!PROVIDERS[id] || !c) continue;
     connections[id] = {
       provider: id,
+      // The provider's stable subject id (not a secret): the library-ownership layer keys on (provider, accountId), never on a handle or email.
+      accountId: c.user?.id != null ? String(c.user.id) : null,
       handle: c.user?.handle ?? null,
       name: c.user?.name ?? null,
       avatar: c.user?.avatar ?? null,

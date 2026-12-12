@@ -2,7 +2,7 @@
 import { upsertBookmarks, listBookmarks, clearAll, exportJson, getSummary, cachedSummary } from "./bookmark-store.js";
 import { normalizeXExport } from "./taste-classifier.js";
 import { ingestFiles, ingestText, loadSample, summarizeResults, SERVER_IMPORTS, batchLine, LEAK_MESSAGE, isFollowsOnly, MAKERS_HREF, MAKERS_CTA, mountPastePreview } from "./import-sheet.js";
-import { countsLine } from "./taste-account.js";
+import { countsLine, renderOwnership } from "./taste-account.js";
 import { detectPrivateImport } from "./entities.js";
 import { roadmapConnectors } from "./connectors.js";
 import { TECHNIQUES } from "./taxonomy.js";
@@ -110,21 +110,15 @@ async function loadAuth() {
 
 function renderIdentity() {
   const box = $("#ident");
-  box.replaceChildren();
-  const conns = state.session?.connections ?? {};
-  for (const [id, c] of Object.entries(conns)) {
-    const chip = document.createElement("span");
-    chip.className = "who";
-    const dot = document.createElement("i");
-    chip.append(dot, `${id} · ${c.handle ? (c.handle.startsWith("@") ? c.handle : `@${c.handle}`) : c.name ?? "connected"}`);
-    box.append(chip);
-  }
-  if (Object.keys(conns).length) {
-    const out = document.createElement("button");
-    out.type = "button"; out.textContent = "Sign out";
-    out.addEventListener("click", async () => { await api("/api/auth/session", { method: "DELETE" }); state.session = null; renderProviders(); renderIdentity(); renderConnectors(); say("Signed out."); });
-    box.append(out);
-  }
+  // Library ownership: signed-in accounts attach to the active local library explicitly; conflicts are choices, never merges.
+  renderOwnership(box, state.session, {
+    say: (m) => say(m),
+    onChange: async () => {
+      const sess = await api("/api/auth/session").catch(() => null);
+      state.session = sess?.ok ? sess.json : null;
+      renderProviders(); renderIdentity(); renderConnectors();
+    },
+  });
   renderConnectors();
 }
 

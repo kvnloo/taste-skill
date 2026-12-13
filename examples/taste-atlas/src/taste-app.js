@@ -33,7 +33,7 @@ createAtlasApp({ root: document.body, adapter, base: "./" }).then(async (api) =>
     const drawer = mountFocusDrawer({ shell, store });
     const lens = mountMakersLens(api, { store, shell, drawer });
     mountLibraryView({ shell, drawer, store, registerPanel: lens?.registerPanel });
-    mountEvolutionView({ shell, store }).catch((e) => console.warn("[taste] evolution board unavailable", e));
+    mountEvolutionView({ shell, store, registerPanel: lens?.registerPanel, api }).catch((e) => console.warn("[taste] evolution board unavailable", e));
     window.__tasteShell = shell;
   } catch (e) { console.warn("[taste] shell unavailable", e); }
 });

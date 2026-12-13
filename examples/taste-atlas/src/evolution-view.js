@@ -1,57 +1,101 @@
 // Evolution Board: a third primary view (Atlas | Library | Evolution) in the Taste Atlas shell.
-// Florian-style pyramidal clades of real generated macro photographs. No canvas shapes, no placeholders:
-// every node is an <img>. Zoomed out the cards collapse to photo tiles; zoomed in they become 16:10 cards.
+// Florian-style pyramidal clades of real generated macro photographs, drawn on ONE native-DPR <canvas> (the same
+// architecture as radial-atlas): viewport-culled cards and edges, a single dirty-flag rAF loop (0% idle), momentum pan,
+// pinch / wheel zoom, and a bounded progressive image queue (tiny -> thumb -> full) so every card is sharp at 3x DPR.
+// The DOM stays tiny: toolbar, one bloom <video>, and a bottom sheet. Phones also get a Gallery (crisp feed) mode.
 import { isFilm } from "./shell-state.js";
+import {
+  CARD_W, CARD_H, META_H, MIN_K, MAX_K, layoutNodes, lineageOf, boundsOf, frameView, pickLod, pickParentLod,
+  visibleIds, easeOutCubic, inertiaStep, ImageQueue,
+} from "./evolution-canvas.js";
 
-const CARD_W = 248, CARD_H = 155, GAP_X = 34, ROW = 300, SRC = "creature-machine";
+export { layoutNodes, lineageOf };
+
+const SRC = "creature-machine";
+const GOLD = "#d7b986";
 
 const CSS = `
-#ta-evolution{position:fixed;z-index:9;display:none;box-sizing:border-box;overflow:hidden;border:1px solid var(--line2,#2a2d33);border-radius:16px;background:radial-gradient(ellipse at 50% 0,rgba(215,185,134,.07),transparent 60%),var(--bg,#0e1013);color:var(--ink,#eee9df);touch-action:none;cursor:grab}
+html.ta-evo-on #atlas,html.ta-evo-on #rail,html.ta-evo-on #sheet,html.ta-evo-on #ta-pill,html.ta-evo-on .top .count,html.ta-evo-on #count{visibility:hidden!important;pointer-events:none!important}
+#ta-evolution{position:fixed!important;left:12px!important;right:12px!important;top:var(--ev-top,64px)!important;bottom:12px!important;width:auto!important;z-index:9;display:none;box-sizing:border-box;overflow:hidden;border:1px solid var(--line2,#2a2d33);border-radius:16px;background:var(--bg,#0e1013);color:var(--ink,#eee9df);touch-action:none;cursor:grab;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 #ta-evolution.on{display:block}
 #ta-evolution.drag{cursor:grabbing}
-#ta-evolution .ev-world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
-#ta-evolution svg.ev-edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
-#ta-evolution .ev-edge{fill:none;stroke:rgba(236,231,220,.22);stroke-width:1.4;stroke-dasharray:5 6}
-#ta-evolution .ev-edge.hot{stroke:#d7b986;stroke-width:2.6;stroke-dasharray:none;filter:drop-shadow(0 0 5px rgba(215,185,134,.9))}
-#ta-evolution .ev-edge.dim{opacity:.12}
-#ta-evolution .ev-card{position:absolute;width:${CARD_W}px;box-sizing:border-box;cursor:pointer;transition:opacity .2s}
-#ta-evolution .ev-ph{position:relative;width:${CARD_W}px;height:${CARD_H}px;border-radius:10px;overflow:hidden;border:1px solid rgba(236,231,220,.14);background:#08090b}
-#ta-evolution .ev-ph img.ev-main{width:100%;height:100%;object-fit:cover;display:block}
-#ta-evolution .ev-ph video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
-#ta-evolution .ev-par{position:absolute;left:7px;bottom:7px;display:flex;gap:4px}
-#ta-evolution .ev-par img{width:38px;height:24px;object-fit:cover;border-radius:4px;border:1px solid rgba(236,231,220,.5);box-shadow:0 2px 8px rgba(0,0,0,.6)}
-#ta-evolution .ev-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:7px;font:500 11px "IBM Plex Mono",ui-monospace,monospace}
-#ta-evolution .ev-name{color:var(--ink,#eee9df);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#ta-evolution .ev-pill{flex:none;padding:2px 8px;border:1px solid rgba(236,231,220,.28);border-radius:999px;color:var(--mute,#9b958b);font-size:10px}
-#ta-evolution .ev-card.picked .ev-ph{border-color:rgba(215,185,134,.65)}
-#ta-evolution .ev-card.crowned .ev-ph{border-color:#d7b986;box-shadow:0 0 0 1px #d7b986,0 0 26px rgba(215,185,134,.55)}
-#ta-evolution .ev-card.crowned .ev-pill{border-color:#d7b986;color:#d7b986}
-#ta-evolution .ev-card.hot .ev-ph{border-color:#d7b986;box-shadow:0 0 0 2px #d7b986,0 0 34px rgba(215,185,134,.75)}
-#ta-evolution .ev-card.dim{opacity:.18}
-#ta-evolution .ev-plus{position:absolute;right:7px;top:7px;border:1px solid rgba(236,231,220,.4);background:rgba(14,16,19,.75);color:#eee9df;border-radius:999px;font:600 11px "Instrument Sans",system-ui,sans-serif;padding:4px 9px;cursor:pointer;backdrop-filter:blur(6px)}
-#ta-evolution .ev-plus:hover{border-color:#d7b986;color:#d7b986}
-#ta-evolution.far .ev-meta,#ta-evolution.far .ev-par,#ta-evolution.far .ev-plus{display:none}
-#ta-evolution.far .ev-ph{border-radius:6px}
+#ta-evolution canvas.ev-canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;touch-action:none}
+#ta-evolution .ev-vhost{position:absolute;left:0;top:0;pointer-events:none;overflow:hidden;border-radius:10px;display:none;z-index:2}
+#ta-evolution .ev-vhost video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 #ta-evolution .ev-hud{position:absolute;left:12px;top:10px;z-index:3;pointer-events:none}
 #ta-evolution .ev-hud h2{margin:0;font:italic 500 22px "Instrument Serif",Georgia,serif}
 #ta-evolution .ev-hud div{margin-top:2px;font:400 11px "IBM Plex Mono",ui-monospace,monospace;color:var(--mute,#9b958b)}
-#ta-evolution .ev-ctl{position:absolute;right:12px;bottom:12px;z-index:3;display:flex;gap:4px}
-#ta-evolution .ev-ctl button,#ta-evolution .ev-act button{font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--ink,#eee9df);background:var(--panel,rgba(18,20,24,.92));border:1px solid var(--line2,#2a2d33);border-radius:999px;padding:6px 12px;cursor:pointer}
-#ta-evolution .ev-ctl button:hover,#ta-evolution .ev-act button:hover{border-color:#d7b986}
-#ta-evolution .ev-sel{position:absolute;left:12px;bottom:12px;z-index:3;max-width:min(440px,calc(100% - 24px));padding:12px 14px;border:1px solid var(--line2,#2a2d33);border-radius:14px;background:var(--panel,rgba(18,20,24,.94));backdrop-filter:blur(10px);display:none}
+#ta-evolution button{font-family:"Instrument Sans",system-ui,sans-serif;touch-action:manipulation}
+#ta-evolution .ev-ctl{position:absolute;right:12px;bottom:12px;z-index:4;display:flex;flex-wrap:nowrap;gap:6px;max-width:calc(100% - 24px);overflow-x:auto;scrollbar-width:none}
+#ta-evolution .ev-ctl::-webkit-scrollbar{display:none}
+#ta-evolution .ev-ctl button,#ta-evolution .ev-act button,#ta-evolution .ev-seg button,#ta-evolution .ev-clades button{flex:none;white-space:nowrap;font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--ink,#eee9df);background:var(--panel,#14161a);border:1px solid var(--line2,#2a2d33);border-radius:999px;padding:7px 13px;cursor:pointer;min-height:34px}
+#ta-evolution .ev-ctl button:hover,#ta-evolution .ev-act button:hover,#ta-evolution .ev-clades button:hover{border-color:${GOLD}}
+#ta-evolution .ev-seg{position:absolute;right:10px;top:9px;z-index:4;display:none;padding:3px;gap:2px;border:1px solid var(--line2,#2a2d33);border-radius:999px;background:var(--panel,#14161a)}
+#ta-evolution .ev-seg button{border:0;background:transparent;color:var(--mute,#9b958b);min-height:30px;padding:5px 12px}
+#ta-evolution .ev-seg button[aria-pressed="true"]{background:var(--ink,#eee9df);color:var(--bg,#0e1013)}
+#ta-evolution .ev-clades{position:absolute;left:0;right:0;top:50px;z-index:4;display:none;gap:6px;padding:0 10px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+#ta-evolution .ev-clades::-webkit-scrollbar{display:none}
+#ta-evolution .ev-clades button{min-height:32px;padding:5px 12px;font-size:12px}
+#ta-evolution .ev-clades button[aria-pressed="true"]{border-color:${GOLD};color:${GOLD}}
+#ta-evolution .ev-sel{position:absolute;left:12px;bottom:12px;z-index:5;width:min(440px,calc(100% - 24px));box-sizing:border-box;padding:12px 14px;border:1px solid var(--line2,#2a2d33);border-radius:14px;background:var(--panel,#14161a);display:none}
 #ta-evolution .ev-sel.on{display:block}
-#ta-evolution .ev-sel b{font:600 13px "IBM Plex Mono",ui-monospace,monospace;color:#d7b986}
-#ta-evolution .ev-sel p{margin:6px 0 8px;font:400 12px/1.45 "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+#ta-evolution .ev-sel-media{display:none}
+#ta-evolution .ev-band{display:none}
+#ta-evolution .ev-sel-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#ta-evolution .ev-sel b{font:600 13px "IBM Plex Mono",ui-monospace,monospace;color:${GOLD}}
+#ta-evolution .ev-x{flex:none;width:32px;height:32px;padding:0!important;display:grid;place-items:center;font-size:16px!important}
+#ta-evolution .ev-sel p{margin:6px 0 8px;font:400 12px/1.45 "Instrument Sans",system-ui,sans-serif;color:var(--mute,#9b958b);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#ta-evolution .ev-lin{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 8px}
+#ta-evolution .ev-lin::-webkit-scrollbar{display:none}
+#ta-evolution .ev-lin button{flex:none;font:500 11px "IBM Plex Mono",ui-monospace,monospace;color:var(--ink,#eee9df);background:transparent;border:1px solid rgba(236,231,220,.28);border-radius:999px;padding:5px 10px;cursor:pointer;min-height:30px;white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
 #ta-evolution .ev-act{display:flex;gap:6px;flex-wrap:wrap}
-#ta-evolution .ev-toast{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:4;padding:7px 14px;border-radius:999px;background:#d7b986;color:#0e1013;font:600 12px "Instrument Sans",system-ui,sans-serif;display:none}
+#ta-evolution .ev-toast{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:8;padding:7px 14px;border-radius:999px;background:${GOLD};color:#0e1013;font:600 12px "Instrument Sans",system-ui,sans-serif;display:none;white-space:nowrap}
 #ta-evolution .ev-toast.on{display:block}
-#ta-evolution .ev-bloom{position:absolute;left:7px;top:7px;z-index:2;padding:2px 8px;border-radius:999px;background:rgba(14,16,19,.72);border:1px solid #d7b986;color:#d7b986;font:600 9.5px "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.06em;backdrop-filter:blur(6px)}
-#ta-evolution.far .ev-bloom{display:none}
-#ta-evolution .ev-modal{position:absolute;inset:0;z-index:6;display:none;align-items:center;justify-content:center;background:rgba(6,7,9,.86);backdrop-filter:blur(8px)}
+#ta-evolution .ev-modal{position:absolute;inset:0;z-index:7;display:none;align-items:center;justify-content:center;background:rgba(6,7,9,.94)}
 #ta-evolution .ev-modal.on{display:flex}
-#ta-evolution .ev-modal video{max-width:min(92%,1100px);max-height:80%;border-radius:12px;border:1px solid #d7b986;background:#000}
-#ta-evolution .ev-modal button{position:absolute;right:16px;top:14px}
-@media (max-width:640px){#ta-evolution .ev-sel{right:12px;bottom:58px;max-width:none}#ta-evolution .ev-hud h2{font-size:18px}}
+#ta-evolution .ev-modal video{max-width:min(94%,1100px);max-height:78%;border-radius:12px;border:1px solid ${GOLD};background:#000}
+#ta-evolution .ev-modal button{position:absolute;right:16px;top:14px;font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--ink,#eee9df);background:var(--panel,#14161a);border:1px solid var(--line2,#2a2d33);border-radius:999px;padding:8px 14px}
+#ta-evolution .ev-gallery{position:absolute;inset:0;z-index:2;display:none;overflow-y:auto;overflow-x:hidden;padding:96px 12px 96px;touch-action:pan-y;overscroll-behavior:contain;background:var(--bg,#0e1013);-webkit-overflow-scrolling:touch}
+#ta-evolution.gal .ev-gallery{display:block}
+#ta-evolution.gal .ev-ctl{display:none}
+#ta-evolution .gl-top{display:flex;gap:8px;margin:0 0 14px}
+#ta-evolution .gl-top button{font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--ink,#eee9df);background:var(--panel,#14161a);border:1px solid var(--line2,#2a2d33);border-radius:999px;padding:7px 13px;min-height:36px}
+#ta-evolution.gal canvas.ev-canvas,#ta-evolution.gal .ev-vhost{visibility:hidden}
+#ta-evolution .gl-h{margin:22px 2px 10px;font:600 11px "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--mute,#9b958b)}
+#ta-evolution .gl-h:first-child{margin-top:0}
+#ta-evolution .gl-h b{color:${GOLD};font-weight:600}
+#ta-evolution .gl-hero{margin:0 0 14px;content-visibility:auto;contain-intrinsic-size:auto 330px}
+#ta-evolution .gl-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#ta-evolution .gl-card{position:relative;content-visibility:auto;contain-intrinsic-size:auto 150px;cursor:pointer}
+#ta-evolution .gl-ph{position:relative;aspect-ratio:16/10;border-radius:12px;overflow:hidden;border:1px solid rgba(236,231,220,.16);background:#08090b}
+#ta-evolution .gl-ph img,#ta-evolution .gl-ph video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+#ta-evolution .gl-card.crowned .gl-ph,#ta-evolution .gl-hero .gl-ph{border-color:${GOLD};box-shadow:0 0 0 1px ${GOLD},0 0 18px rgba(215,185,134,.4)}
+#ta-evolution .gl-play{position:absolute;left:8px;top:8px;z-index:2;padding:4px 10px;border-radius:999px;background:rgba(14,16,19,.82);border:1px solid ${GOLD};color:${GOLD};font:600 10px "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.06em;cursor:pointer;min-height:28px}
+#ta-evolution .gl-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;font:500 11px "IBM Plex Mono",ui-monospace,monospace}
+#ta-evolution .gl-meta span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ta-evolution .gl-pill{flex:none;padding:2px 8px;border:1px solid rgba(236,231,220,.28);border-radius:999px;color:var(--mute,#9b958b);font-size:10px}
+#ta-evolution .gl-lin{display:flex;gap:5px;margin-top:8px;overflow-x:auto;scrollbar-width:none}
+#ta-evolution .gl-lin img{flex:none;width:52px;height:32px;object-fit:cover;border-radius:5px;border:1px solid rgba(236,231,220,.35)}
+#ta-evolution .gl-act{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+#ta-evolution .gl-act button{font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--ink,#eee9df);background:var(--panel,#14161a);border:1px solid var(--line2,#2a2d33);border-radius:999px;padding:7px 12px;min-height:34px;cursor:pointer}
+@media (max-width:640px){
+  #ta-evolution{left:0!important;right:0!important;bottom:0!important;border-radius:0;border-width:1px 0 0}
+  #ta-evolution .ev-hud h2{font-size:19px}
+  #ta-evolution .ev-hud div{display:none}
+  #ta-evolution .ev-band{display:block;position:absolute;left:0;right:0;top:0;height:94px;z-index:3;background:var(--bg,#0e1013);border-bottom:1px solid var(--line2,#2a2d33)}
+  #ta-evolution .ev-hud{top:12px}
+  #ta-evolution .ev-seg{display:flex}
+  #ta-evolution:not(.gal) .ev-clades{display:flex}
+  #ta-evolution .ev-ctl{left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-width:none;justify-content:flex-start}
+  #ta-evolution .ev-ctl button{min-height:40px;padding:8px 14px}
+  #ta-evolution.has-sel .ev-ctl{display:none}
+  #ta-evolution .ev-sel{left:0;right:0;bottom:0;width:auto;max-height:68%;overflow-y:auto;border-radius:18px 18px 0 0;border-width:1px 0 0;padding:10px 14px calc(14px + env(safe-area-inset-bottom,0px))}
+  #ta-evolution .ev-sel-media{display:block;position:relative;aspect-ratio:16/10;max-height:26vh;margin:0 auto 10px;border-radius:12px;overflow:hidden;background:#08090b;border:1px solid rgba(215,185,134,.5)}
+  #ta-evolution .ev-sel-media img,#ta-evolution .ev-sel-media video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+  #ta-evolution .ev-sel-head b{font-size:12.5px}
+  #ta-evolution .ev-act button,#ta-evolution .ev-lin button{min-height:38px}
+  #ta-evolution .ev-vhost{display:none!important}
+}
 `;
 
 function el(tag, attrs = {}, ...kids) {
@@ -65,218 +109,398 @@ function el(tag, attrs = {}, ...kids) {
   for (const k of kids) if (k) n.append(k);
   return n;
 }
+const parentsOf = (n) => [...new Set([n.parents?.body, n.parents?.traits].filter(Boolean))];
+const rr = (n) => `G${n.generation} · R${String(n.round).padStart(2, "0")}`;
 
-/** Pure layout: multi-apex pyramidal clades (Florian's Evolution Board). Every bred founder is the apex of its own
- *  triangle: row 0 = the founder, row 1 = its children fanned underneath, row 2 = grandchildren fanned wider, row 3 = crowned tips.
- *  Clades sit side by side (wrapped into bands so Fit stays legible). Unbred founders collect on a dead-end shelf.
- *  `showDead:false` folds leaf specimens that are neither picked nor crowned. */
-export function layoutNodes(nodes, { showDead = true } = {}) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const primary = (n) => n.parents?.body ?? n.parents?.traits ?? null;
-  const kids = new Map();
-  for (const n of nodes) { const p = primary(n); if (p && byId.has(p)) { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(n); } }
-  const isDead = (n) => n.status === "alive" && !(kids.get(n.id)?.length);
-  const vis = (n) => showDead || !isDead(n) || !primary(n);
-  const roots = nodes.filter((n) => !(primary(n) && byId.has(primary(n))));
-  const step = CARD_W + GAP_X, SUB = CARD_H + 64, GEN_GAP = 56, BAND_GAP = 110, MAXC = 9;
-  const clades = [], shelf = [];
-  for (const r of roots) {
-    if (!kids.get(r.id)?.length) { shelf.push(r); continue; }
-    const levels = [[r]];
-    for (let d = 0; levels[d]?.length; d++) {
-      const nxt = [];
-      for (const n of levels[d]) for (const c of kids.get(n.id) ?? []) if (vis(c)) nxt.push(c);
-      if (nxt.length) levels.push(nxt); else break;
-    }
-    clades.push({ root: r, levels });
-  }
-  const pos = new Map();
-  // lay each clade out in local coordinates (x centred on 0), children ordered by mean parent x so triangles do not tangle
-  for (const c of clades) {
-    let y = 0, half = 0;
-    c.levels.forEach((lv, d) => {
-      let items = lv;
-      if (d > 0) items = lv.map((n, i) => {
-        const ps = [n.parents?.body, n.parents?.traits].filter(Boolean).map((id) => pos.get(id)?.cx).filter((x) => x != null);
-        return { n, x: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : i };
-      }).sort((a, b) => a.x - b.x).map((w) => w.n);
-      const per = Math.min(items.length, MAXC);
-      const nrows = Math.ceil(items.length / per);
-      for (let r = 0; r < nrows; r++) {
-        const row = items.slice(r * per, (r + 1) * per);
-        const w = row.length * step - GAP_X;
-        row.forEach((n, i) => { const x = i * step - w / 2; pos.set(n.id, { x, y: y + r * SUB, cx: x + CARD_W / 2 }); half = Math.max(half, w / 2); });
-      }
-      y += nrows * SUB + GEN_GAP;
-    });
-    c.half = half; c.h = y - GEN_GAP;
-  }
-  // wrap clades into bands
-  const total = clades.reduce((s, c) => s + 2 * c.half * c.h, 0) + shelf.length * step * SUB;
-  const target = Math.max(2 * Math.max(0, ...clades.map((c) => c.half)) + step, Math.sqrt(total * 3.4));
-  let bx = 0, by = 0, bh = 0, maxW = 0;
-  const place = (c) => {
-    const w = 2 * c.half + GAP_X * 2;
-    if (bx > 0 && bx + w > target) { by += bh + BAND_GAP; bx = 0; bh = 0; }
-    for (const lv of c.levels) for (const n of lv) { const p = pos.get(n.id); p.x += bx + c.half; p.y += by; p.cx = p.x + CARD_W / 2; }
-    bx += w + GAP_X * 2; bh = Math.max(bh, c.h + CARD_H); maxW = Math.max(maxW, bx);
-  };
-  clades.forEach(place);
-  // dead-end shelf: unbred founders, tidy grid under the clades
-  const shelfNodes = showDead ? shelf : [];
-  let shelfY = by + bh + BAND_GAP;
-  if (shelfNodes.length) {
-    const per = Math.max(4, Math.min(shelfNodes.length, Math.floor(Math.max(maxW, 6 * step) / step)));
-    shelfNodes.forEach((n, i) => { const x = (i % per) * step, y = shelfY + Math.floor(i / per) * SUB; pos.set(n.id, { x, y, cx: x + CARD_W / 2 }); });
-    bh = (shelfY - by) + Math.ceil(shelfNodes.length / per) * SUB;
-    maxW = Math.max(maxW, per * step);
-  }
-  const xs = [...pos.values()].map((p) => p.x);
-  const minX = Math.min(...xs);
-  for (const p of pos.values()) { p.x -= minX; p.cx = p.x + CARD_W / 2; }
-  const width = Math.max(...[...pos.values()].map((p) => p.x)) + CARD_W;
-  const height = Math.max(...[...pos.values()].map((p) => p.y)) + CARD_H + 44;
-  const visible = new Set(pos.keys());
-  return { pos, width, height, byId, visible, shelf: shelfNodes.map((n) => n.id) };
+function rrect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+  ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+  ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r); ctx.closePath();
 }
 
-export function lineageOf(id, byId, children) {
-  const set = new Set([id]);
-  const up = (i) => { const n = byId.get(i); for (const p of [n?.parents?.body, n?.parents?.traits]) if (p && !set.has(p)) { set.add(p); up(p); } };
-  const down = (i) => { for (const c of children.get(i) ?? []) if (!set.has(c)) { set.add(c); down(c); } };
-  up(id); down(id);
-  return set;
-}
-
-export async function mountEvolutionView({ shell, store, registerPanel = null, base = "./" } = {}) {
+export async function mountEvolutionView({ shell, store, registerPanel = null, api = null, base = "./" } = {}) {
   if (typeof document === "undefined" || isFilm() || !shell || document.getElementById("ta-evolution")) return null;
   document.head.append(el("style", { id: "ta-evolution-css", text: CSS }));
   const data = await (await fetch(`${base}evolution/evolution.json`)).json();
   const nodes = data.nodes;
+  const imgUrl = (n, kind) => `${base}evolution/${kind}/${n.file}.webp`;
+  const mq = matchMedia("(max-width:640px)");
+  const isMobile = () => mq.matches;
+  const dprNow = () => Math.min(window.devicePixelRatio || 1, 3);
+
+  // ---- model -------------------------------------------------------------------------------------------------------
   let showDead = true;
-  let { pos, width, height, byId } = layoutNodes(nodes, { showDead });
+  let L = layoutNodes(nodes, { showDead });
+  let { pos, width, height, byId } = L;
   const children = new Map();
-  for (const n of nodes) for (const p of new Set([n.parents?.body, n.parents?.traits].filter(Boolean))) { if (!children.has(p)) children.set(p, []); children.get(p).push(n.id); }
-
-  const world = el("div", { class: "ev-world" });
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "ev-edges"); svg.setAttribute("width", width); svg.setAttribute("height", height);
-  world.append(svg);
-  const img = (n, kind) => `${base}evolution/${kind}/${n.file}.webp`;
-  let edgeEls = [], cardEls = new Map();
-
-  function render() {
-  svg.replaceChildren(); for (const c of world.querySelectorAll(".ev-card")) c.remove();
-  edgeEls = []; cardEls = new Map();
-  svg.setAttribute("width", width); svg.setAttribute("height", height);
-  for (const n of nodes) {
-    const p = pos.get(n.id); if (!p) continue;
-    for (const pid of new Set([n.parents?.body, n.parents?.traits].filter(Boolean))) {
-      const a = pos.get(pid); if (!a) continue;
-      const x1 = a.x + CARD_W / 2, y1 = a.y + CARD_H + 26, x2 = p.x + CARD_W / 2, y2 = p.y;
-      const my = (y1 + y2) / 2;
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`);
-      path.setAttribute("class", "ev-edge"); path.dataset.a = pid; path.dataset.b = n.id;
-      svg.append(path); edgeEls.push(path);
+  for (const n of nodes) for (const p of parentsOf(n)) { if (!children.has(p)) children.set(p, []); children.get(p).push(n.id); }
+  let edges = [];
+  function buildEdges() {
+    edges = [];
+    for (const n of nodes) {
+      const p = pos.get(n.id); if (!p) continue;
+      for (const pid of parentsOf(n)) {
+        const a = pos.get(pid); if (!a) continue;
+        const x1 = a.x + CARD_W / 2, y1 = a.y + CARD_H + 26, x2 = p.x + CARD_W / 2, y2 = p.y;
+        edges.push({ a: pid, b: n.id, x1, y1, x2, y2, bx: Math.min(x1, x2), by: Math.min(y1, y2), bw: Math.abs(x2 - x1), bh: Math.abs(y2 - y1) });
+      }
     }
   }
-  for (const n of nodes) {
-    const p = pos.get(n.id); if (!p) continue;
-    const par = [...new Set([n.parents?.body, n.parents?.traits].filter(Boolean))].map((id) => byId.get(id)).filter(Boolean);
-    const ph = el("div", { class: "ev-ph" },
-      el("img", { class: "ev-main", src: img(n, "thumb"), alt: `${n.name} specimen`, loading: "lazy", decoding: "async", draggable: "false" }),
-      n.video ? el("span", { class: "ev-bloom", text: "▶ BLOOM" }) : null,
-      par.length ? el("div", { class: "ev-par" }, ...par.map((q) => el("img", { src: img(q, "tiny"), alt: `parent ${q.name}`, loading: "lazy", draggable: "false" }))) : null,
-      el("button", { type: "button", class: "ev-plus", text: "+ new branch", onclick: (e) => { e.stopPropagation(); branch(n); } }));
-    const card = el("div", { class: `ev-card ${n.status}`, "data-id": n.id, style: `left:${p.x}px;top:${p.y}px`, onclick: () => select(n.id) }, ph,
-      el("div", { class: "ev-meta" }, el("span", { class: "ev-name", text: n.name }), el("span", { class: "ev-pill", text: `G${n.generation} · R${String(n.round).padStart(2, "0")}` })));
-    world.append(card); cardEls.set(n.id, card);
-  }
-  }
-  render();
+  buildEdges();
+  const hasCrown = (c) => c.crowned.length > 0;
 
+  // ---- DOM ---------------------------------------------------------------------------------------------------------
+  const canvas = el("canvas", { class: "ev-canvas", role: "img", "aria-label": `Evolution board: ${nodes.length} specimens in ${data.generations} generations` });
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const vhost = el("div", { class: "ev-vhost" });
   const hud = el("div", { class: "ev-hud" }, el("h2", { text: "Evolution Board" }), el("div", { class: "ev-count", text: `${nodes.length} specimens · ${data.generations} generations · ${data.crowned} crowned` }));
   const toast = el("div", { class: "ev-toast", role: "status" });
-  const selTitle = el("b"), selBody = el("p"), selAct = el("div", { class: "ev-act" });
-  const sel = el("div", { class: "ev-sel", "aria-live": "polite" }, selTitle, selBody, selAct);
-  let view = { x: 0, y: 0, k: 1 };
-  const panel = el("section", { id: "ta-evolution", "aria-label": "Evolution Board", "aria-hidden": "true" }, world, hud, sel, toast);
-  const ctl = el("div", { class: "ev-ctl" },
-    el("button", { type: "button", text: "−", "aria-label": "Zoom out", onclick: () => zoomAt(0.8) }),
-    el("button", { type: "button", text: "+", "aria-label": "Zoom in", onclick: () => zoomAt(1.25) }),
-    el("button", { type: "button", text: "Fit", onclick: () => fit() }));
-  panel.append(ctl);
+  const gallery = el("div", { class: "ev-gallery", "aria-label": "Specimen gallery" });
+  const seg = el("div", { class: "ev-seg", role: "group", "aria-label": "Mobile view" });
+  const bTree = el("button", { type: "button", "data-mode": "board", text: "Tree", "aria-pressed": "true", onclick: () => setMode("board") });
+  const bGal = el("button", { type: "button", "data-mode": "gallery", text: "Gallery", "aria-pressed": "false", onclick: () => setMode("gallery") });
+  seg.append(bTree, bGal);
+  const strip = el("div", { class: "ev-clades", role: "group", "aria-label": "Clades" });
+  const selMedia = el("div", { class: "ev-sel-media" });
+  const selTitle = el("b"), selBody = el("p"), selLin = el("div", { class: "ev-lin" }), selAct = el("div", { class: "ev-act" });
+  const selClose = el("button", { type: "button", class: "ev-x", "aria-label": "Close", text: "×", onclick: () => clearSel() });
+  const sel = el("div", { class: "ev-sel", "aria-live": "polite" }, selMedia, el("div", { class: "ev-sel-head" }, selTitle, selClose), selBody, selLin, selAct);
+  const ctl = el("div", { class: "ev-ctl" });
+  const band = el("div", { class: "ev-band" });
+  const panel = el("section", { id: "ta-evolution", "aria-label": "Evolution Board", "aria-hidden": "true" }, canvas, vhost, gallery, band, hud, seg, strip, sel, ctl, toast);
   document.body.append(panel);
   registerPanel?.(panel);
-  const place = () => { const r = panel.getBoundingClientRect(); if (r.width < 40) { const top = innerWidth <= 640 ? 96 : 64; panel.style.cssText += `;left:12px;right:12px;top:${top}px;bottom:12px`; } };
 
-  const apply = () => { world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`; panel.classList.toggle("far", view.k < 0.42); };
-  function fit() {
-    const r = panel.getBoundingClientRect();
-    const k = Math.min(r.width / (width + 80), r.height / (height + 170));
-    view = { k, x: (r.width - width * k) / 2, y: 70 }; apply();
-  }
-  function zoomAt(f, cx, cy) {
-    const r = panel.getBoundingClientRect(); cx ??= r.width / 2; cy ??= r.height / 2;
-    const k = Math.min(2.2, Math.max(0.06, view.k * f));
-    view.x = cx - (cx - view.x) * (k / view.k); view.y = cy - (cy - view.y) * (k / view.k); view.k = k; apply();
-  }
-  panel.addEventListener("wheel", (e) => { e.preventDefault(); const r = panel.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.12 : 0.89, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-  const pts = new Map(); let pinch = 0, moved = 0;
-  panel.addEventListener("pointerdown", (e) => { pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; panel.classList.add("drag"); });
-  panel.addEventListener("pointermove", (e) => {
-    const prev = pts.get(e.pointerId); if (!prev) return;
-    if (pts.size === 2) {
-      pts.set(e.pointerId, [e.clientX, e.clientY]);
-      const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      if (pinch) { const r = panel.getBoundingClientRect(); zoomAt(d / pinch, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top); }
-      pinch = d; return;
-    }
-    view.x += e.clientX - prev[0]; view.y += e.clientY - prev[1]; moved += Math.abs(e.clientX - prev[0]) + Math.abs(e.clientY - prev[1]);
-    pts.set(e.pointerId, [e.clientX, e.clientY]); apply();
+  // ---- renderer ----------------------------------------------------------------------------------------------------
+  let W = 0, H = 0, dpr = 1;
+  let view = { x: 0, y: 0, k: 0.2 };
+  let mode = "board"; // mobile only: "board" | "gallery"
+  let on = false, raf = 0, dirty = true, last = 0, anim = null;
+  let selected = null, hot = null; // hot: lineage Set
+  let bloomId = null;
+  const fpsTimes = []; let lastDrawMs = 0, visibleCards = 0, drawCount = 0;
+  const cs = getComputedStyle(document.documentElement);
+  let bg = "#0e1013";
+  const readBg = () => { bg = cs.getPropertyValue("--bg").trim() || "#0e1013"; };
+  readBg();
+  const q = new ImageQueue({
+    max: 6, maxFull: isMobile() ? 28 : 48,
+    load: async (url) => { const im = new Image(); im.decoding = "async"; im.src = url; await im.decode(); return im; },
+    onReady: () => { markDirty(); },
   });
-  const up = (e) => { pts.delete(e.pointerId); pinch = 0; if (!pts.size) panel.classList.remove("drag"); };
-  panel.addEventListener("pointerup", up); panel.addEventListener("pointercancel", up);
-  panel.addEventListener("click", (e) => { if (moved > 6) { e.stopPropagation(); e.preventDefault(); } }, true);
+  const metaCache = new Map();
 
-  let selected = null;
-  function say(m) { toast.textContent = m; toast.classList.add("on"); clearTimeout(say.t); say.t = setTimeout(() => toast.classList.remove("on"), 2600); }
-  function select(id) {
-    selected = id;
-    const set = lineageOf(id, byId, children);
-    for (const [cid, c] of cardEls) { c.classList.toggle("hot", set.has(cid)); c.classList.toggle("dim", !set.has(cid)); }
-    for (const e of edgeEls) { const on = set.has(e.dataset.a) && set.has(e.dataset.b); e.classList.toggle("hot", on); e.classList.toggle("dim", !on); }
-    const n = byId.get(id);
-    selTitle.textContent = `${n.name} · G${n.generation} · R${String(n.round).padStart(2, "0")}${n.status === "crowned" ? " · crowned" : ""}`;
-    selBody.textContent = n.blurb;
-    selAct.replaceChildren(
-      el("button", { type: "button", text: "Save to Library", onclick: () => saveToLibrary([n]) }),
-      n.video ? el("button", { type: "button", class: "ev-playpause", text: "Pause bloom", onclick: (e) => toggleBloom(n, e.currentTarget) }) : null,
-      el("button", { type: "button", text: "Open photo", onclick: () => window.open(img(n, "full"), "_blank", "noopener") }),
-      el("button", { type: "button", text: "Clear", onclick: () => clearSel() }));
-    sel.classList.add("on");
-    if (n.video) playBloom(n);
+  function markDirty() { dirty = true; if (on && mode === "board" || (on && !isMobile())) schedule(); }
+  function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
+  function resize() {
+    if (!panel.clientWidth) return;
+    W = panel.clientWidth; H = panel.clientHeight; dpr = dprNow();
+    const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
+    markDirty();
   }
-  function toggleBloom(n, btn) {
-    const v = cardEls.get(n.id)?.querySelector("video"); if (!v) { playBloom(n); btn.textContent = "Pause bloom"; return; }
-    if (v.paused) { v.play?.().catch(() => {}); btn.textContent = "Pause bloom"; } else { v.pause(); btn.textContent = "Play bloom"; }
+
+  function pickImg(n, kind, prio) {
+    const ladder = kind === "full" ? ["full", "thumb", "tiny"] : kind === "thumb" ? ["thumb", "tiny"] : ["tiny"];
+    if (kind === "full") q.want(`thumb/${n.file}`, imgUrl(n, "thumb"), prio);
+    q.want(`${kind}/${n.file}`, imgUrl(n, kind), kind === "full" ? prio + 1e7 : prio);
+    for (const r of ladder) { const im = q.get(`${r}/${n.file}`); if (im) return im; }
+    if (kind !== "tiny") q.want(`tiny/${n.file}`, imgUrl(n, "tiny"), prio - 1e6);
+    return null;
+  }
+
+  function metaFor(n, ts) {
+    const key = `${n.id}|${ts.toFixed(1)}`;
+    let m = metaCache.get(key); if (m) return m;
+    ctx.font = `500 ${10 * ts}px "IBM Plex Mono",ui-monospace,monospace`;
+    const pill = rr(n), pw = ctx.measureText(pill).width + 14 * ts;
+    ctx.font = `500 ${11 * ts}px "IBM Plex Mono",ui-monospace,monospace`;
+    let name = n.name; const avail = CARD_W - pw - 8 * ts;
+    if (ctx.measureText(name).width > avail) { while (name.length > 1 && ctx.measureText(name + "…").width > avail) name = name.slice(0, -1); name += "…"; }
+    m = { name, pill, pw }; if (metaCache.size > 2000) metaCache.clear(); metaCache.set(key, m); return m;
+  }
+
+  function draw(ts) {
+    const t0 = performance.now();
+    q.beginFrame();
+    const sx = canvas.width / W, sy = canvas.height / H, k = view.k;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(sx * k, 0, 0, sy * k, sx * view.x, sy * view.y);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    const ids = visibleIds(pos, view, W, H, 60);
+    visibleCards = ids.length;
+    const vr = { x: -view.x / k - 60 / k, y: -view.y / k - 60 / k, w: W / k + 120 / k, h: H / k + 120 / k };
+    const cw = CARD_W * k, far = cw < 110;
+    const lw = Math.max(1.4, 1.2 / k), dashS = lw / 1.4;
+    const vis = (e) => e.bx < vr.x + vr.w && e.bx + e.bw > vr.x && e.by < vr.y + vr.h && e.by + e.bh > vr.y;
+    const path = (e) => { const my = (e.y1 + e.y2) / 2; ctx.moveTo(e.x1, e.y1); ctx.bezierCurveTo(e.x1, my, e.x2, my, e.x2, e.y2); };
+    // edges: calm dashed web, dimmed under a selection, then the lit lineage with a gold glow
+    const vis_e = edges.filter(vis);
+    ctx.lineCap = "round"; ctx.lineWidth = lw; ctx.setLineDash([5 * dashS, 6 * dashS]);
+    ctx.strokeStyle = "rgba(236,231,220,.22)"; ctx.globalAlpha = hot ? 0.12 : 1;
+    ctx.beginPath(); for (const e of vis_e) if (!hot || !(hot.has(e.a) && hot.has(e.b))) path(e); ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (hot) {
+      ctx.setLineDash([]); ctx.strokeStyle = GOLD; ctx.lineWidth = lw * 1.9; ctx.shadowColor = "rgba(215,185,134,.9)"; ctx.shadowBlur = 8 * dpr;
+      ctx.beginPath(); for (const e of vis_e) if (hot.has(e.a) && hot.has(e.b)) path(e); ctx.stroke();
+      ctx.shadowBlur = 0; ctx.shadowColor = "transparent";
+    }
+    ctx.setLineDash([]);
+    // cards
+    const ts_ = far ? 1 : Math.min(2.4, Math.max(1, 10.5 / (11 * k)));
+    const cx0 = vr.x + vr.w / 2, cy0 = vr.y + vr.h / 2;
+    const idSet = new Set(ids);
+    for (const n of nodes) {
+      if (!idSet.has(n.id)) continue;
+      const p = pos.get(n.id), isSel = n.id === selected, isHot = hot?.has(n.id), crowned = n.status === "crowned";
+      const dim = hot && !isHot;
+      const kind = pickLod({ k, dpr: sx, focused: isSel });
+      const prio = ((p.x + CARD_W / 2 - cx0) ** 2 + (p.y + CARD_H / 2 - cy0) ** 2) * k * k;
+      const im = pickImg(n, kind, isSel ? -1e9 : prio);
+      const r = far ? 6 : 10;
+      ctx.globalAlpha = dim ? 0.18 : 1;
+      if ((crowned || isHot) && !dim) { ctx.shadowColor = "rgba(215,185,134,.8)"; ctx.shadowBlur = (isHot ? 26 : 18) * dpr * Math.min(1, k * 1.2 + 0.3); }
+      rrect(ctx, p.x, p.y, CARD_W, CARD_H, r); ctx.fillStyle = "#08090b"; ctx.fill();
+      ctx.shadowBlur = 0; ctx.shadowColor = "transparent";
+      if (im) { ctx.save(); rrect(ctx, p.x, p.y, CARD_W, CARD_H, r); ctx.clip(); ctx.drawImage(im, p.x, p.y, CARD_W, CARD_H); ctx.restore(); }
+      rrect(ctx, p.x, p.y, CARD_W, CARD_H, r);
+      ctx.lineWidth = (isSel ? 3 : crowned || isHot ? 2 : 1) / Math.min(1, Math.max(k, 0.5)) * Math.min(1, Math.max(k, 0.5));
+      ctx.lineWidth = Math.max(isSel ? 3 : crowned || isHot ? 2 : 1, (isSel || crowned || isHot ? 1.6 : 1) / k);
+      ctx.strokeStyle = isSel || crowned || isHot ? GOLD : n.status === "picked" ? "rgba(215,185,134,.65)" : "rgba(236,231,220,.14)"; ctx.stroke();
+      if (!far) {
+        if (n.video) {
+          ctx.font = `600 ${9.5 * ts_}px "IBM Plex Mono",ui-monospace,monospace`; const bw = ctx.measureText("▶ BLOOM").width + 14 * ts_, bh = 17 * ts_;
+          rrect(ctx, p.x + 7, p.y + 7, bw, bh, bh / 2); ctx.fillStyle = "rgba(14,16,19,.82)"; ctx.fill(); ctx.lineWidth = 1 / k; ctx.strokeStyle = GOLD; ctx.stroke();
+          ctx.fillStyle = GOLD; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText("▶ BLOOM", p.x + 7 + 7 * ts_, p.y + 7 + bh / 2 + 0.5);
+        }
+        const par = parentsOf(n).map((id) => byId.get(id)).filter(Boolean);
+        const pk = pickParentLod({ k, dpr: sx, scale: ts_ });
+        par.forEach((pn, i) => {
+          const w = 38 * ts_, h = 24 * ts_, x = p.x + 7 + i * (w + 4), y = p.y + CARD_H - 7 - h;
+          const pim = (q.want(`${pk}/${pn.file}`, imgUrl(pn, pk), prio - 1e5), q.get(`${pk}/${pn.file}`) ?? q.get(`tiny/${pn.file}`));
+          ctx.save(); rrect(ctx, x, y, w, h, 4 * ts_); ctx.clip();
+          if (pim) ctx.drawImage(pim, x, y, w, h); else { ctx.fillStyle = "#11141a"; ctx.fillRect(x, y, w, h); }
+          ctx.restore(); rrect(ctx, x, y, w, h, 4 * ts_); ctx.lineWidth = 1 / k; ctx.strokeStyle = "rgba(236,231,220,.55)"; ctx.stroke();
+        });
+        const m = metaFor(n, ts_), my = p.y + CARD_H + 8 * ts_ + 6 * ts_;
+        ctx.textBaseline = "middle"; ctx.textAlign = "left";
+        ctx.font = `500 ${11 * ts_}px "IBM Plex Mono",ui-monospace,monospace`; ctx.fillStyle = dim ? "rgba(236,231,220,.5)" : "#eee9df"; ctx.fillText(m.name, p.x, my);
+        const px = p.x + CARD_W - m.pw, ph = 17 * ts_;
+        rrect(ctx, px, my - ph / 2, m.pw, ph, ph / 2); ctx.lineWidth = 1 / k; ctx.strokeStyle = crowned ? GOLD : "rgba(236,231,220,.28)"; ctx.stroke();
+        ctx.font = `500 ${10 * ts_}px "IBM Plex Mono",ui-monospace,monospace`; ctx.fillStyle = crowned ? GOLD : "#9b958b"; ctx.textAlign = "center"; ctx.fillText(m.pill, px + m.pw / 2, my + 0.5);
+      }
+      ctx.globalAlpha = 1;
+    }
+    q.pump(); q.evict();
+    placeVideo();
+    lastDrawMs = performance.now() - t0; drawCount++;
+    fpsTimes.push(ts ?? performance.now()); while (fpsTimes.length > 1 && fpsTimes[fpsTimes.length - 1] - fpsTimes[0] > 1000) fpsTimes.shift();
+  }
+
+  // ---- camera ------------------------------------------------------------------------------------------------------
+  let vel = { x: 0, y: 0 }, inertia = false, dragging = false;
+  function frame(ts) {
+    raf = 0;
+    if (!on || (isMobile() && mode === "gallery")) { last = 0; return; }
+    const dt = last ? Math.min(50, ts - last) : 16; last = ts;
+    let moving = false;
+    if (anim) {
+      const t = (ts - anim.t0) / anim.dur, e = easeOutCubic(t), a = anim.from, b = anim.to;
+      view = { k: Math.exp(Math.log(a.k) + (Math.log(b.k) - Math.log(a.k)) * e), x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e };
+      if (t >= 1) { view = { ...b }; anim = null; } else moving = true;
+      dirty = true;
+    } else if (inertia && !dragging) {
+      const ix = inertiaStep(vel.x, dt), iy = inertiaStep(vel.y, dt);
+      view.x += ix.d; view.y += iy.d; vel = { x: ix.v, y: iy.v };
+      if (Math.hypot(vel.x, vel.y) < 0.02) inertia = false; else moving = true;
+      dirty = true;
+    }
+    if (dirty) { dirty = false; draw(ts); }
+    if (moving) schedule(); else last = 0;
+  }
+  const clampK = (k) => Math.min(MAX_K, Math.max(MIN_K, k));
+  function setView(v, { animate = false, dur = 420 } = {}) {
+    v = { ...v, k: clampK(v.k) };
+    inertia = false; vel = { x: 0, y: 0 };
+    if (animate && on) { anim = { from: { ...view }, to: v, t0: performance.now(), dur }; schedule(); } else { anim = null; view = v; markDirty(); }
+  }
+  function zoomAt(f, cx, cy, opts) {
+    cx ??= W / 2; cy ??= H / 2;
+    const k = clampK(view.k * f);
+    const v = { k, x: cx - (cx - view.x) * (k / view.k), y: cy - (cy - view.y) * (k / view.k) };
+    if (opts?.animate) setView(v, { animate: true, dur: 220 }); else { anim = null; view = v; markDirty(); }
+  }
+  const chromeTop = () => (isMobile() ? 100 : 66);
+  const chromeBottom = () => {
+    if (isMobile()) return sel.classList.contains("on") ? sel.offsetHeight + 4 : (ctl.offsetHeight || 40) + 20;
+    return 12;
+  };
+  function fit(opts) {
+    clearActiveClade();
+    setView(frameView({ x: 0, y: 0, w: width, h: height }, W || 1, H || 1, { top: chromeTop(), bottom: chromeBottom(), pad: 20, minK: MIN_K, maxK: 1 }), opts);
+  }
+  /** Best on-screen framing for clade `i`: its crowned specimen's lineage when it has one, else the apex + first fan. */
+  function cladeIds(c) {
+    if (hasCrown(c)) { // crowned specimen + its two parents: a legible hero, not the whole clade
+      const out = new Set([c.crowned[0]]); let frontier = [c.crowned[0]];
+      for (let d = 0; d < 1; d++) { const nx = []; for (const id of frontier) for (const pid of parentsOf(byId.get(id))) if (pos.has(pid) && !out.has(pid)) { out.add(pid); nx.push(pid); } frontier = nx; }
+      return [...out];
+    }
+    return c.levels.slice(0, 2).flat();
+  }
+  function frameClade(i, opts) {
+    const c = L.clades[i]; if (!c) return;
+    const b = boundsOf(cladeIds(c), pos); if (!b) return;
+    activeClade = i; syncStrip();
+    setView(frameView(b, W || 1, H || 1, { top: chromeTop(), bottom: chromeBottom(), pad: 18, minK: isMobile() ? (hasCrown(c) ? 0.6 : 0.3) : 0.1, maxK: 1, alignTop: !hasCrown(c) }), opts);
+  }
+  function frameShelf(opts) {
+    const b = boundsOf(L.shelf, pos); if (!b) return;
+    activeClade = "shelf"; syncStrip();
+    setView(frameView(b, W || 1, H || 1, { top: chromeTop(), bottom: chromeBottom(), pad: 18, minK: 0.3, maxK: 1, alignTop: true }), opts);
+  }
+  function homeFrame() {
+    if (isMobile()) { const i = L.clades.findIndex(hasCrown); frameClade(Math.max(0, i)); } else fit();
+  }
+  let activeClade = null;
+  function clearActiveClade() { if (activeClade != null) { activeClade = null; syncStrip(); } }
+  function syncStrip() { for (const b of strip.children) b.setAttribute("aria-pressed", String(b.dataset.clade === String(activeClade))); }
+  function buildStrip() {
+    strip.replaceChildren();
+    L.clades.forEach((c, i) => strip.append(el("button", { type: "button", "data-clade": i, "aria-pressed": "false", text: `Clade ${i + 1}${hasCrown(c) ? " ★" : ""}`, onclick: () => { select(null); frameClade(i, { animate: true }); } })));
+    if (L.shelf.length) strip.append(el("button", { type: "button", "data-clade": "shelf", "aria-pressed": "false", text: "Shelf", onclick: () => { select(null); frameShelf({ animate: true }); } }));
+    strip.append(el("button", { type: "button", "data-clade": "all", "aria-pressed": "false", text: "All", onclick: () => { select(null); fit({ animate: true }); activeClade = "all"; syncStrip(); } }));
+    syncStrip();
+  }
+
+  /** Fly the camera onto one specimen so its card is legible and clear of the bottom sheet. */
+  function focusNode(id, { animate = true } = {}) {
+    const p = pos.get(id); if (!p) return;
+    const mobile = isMobile();
+    const k = mobile ? Math.min(1.25, Math.max(0.5, (W * 0.8) / CARD_W)) : Math.min(1, Math.max(view.k, 0.8, W / (CARD_W + 60) > 1 ? 1 : W / (CARD_W + 60)));
+    const top = chromeTop(), bottom = mobile ? (sel.offsetHeight || 240) + 8 : 120;
+    const cy = top + Math.max(60, (H - top - bottom) / 2);
+    setView({ k, x: W / 2 - (p.x + CARD_W / 2) * k, y: cy - (p.y + (CARD_H + 20) / 2) * k }, { animate });
+  }
+
+  // ---- input -------------------------------------------------------------------------------------------------------
+  const pts = new Map(); let pinch = 0, pcx = 0, pcy = 0, moved = 0, downT = 0, samples = [], lastTap = { t: 0, x: 0, y: 0 };
+  const localXY = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault(); const [x, y] = localXY(e);
+    const d = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+    zoomAt(Math.min(1.35, Math.max(0.74, Math.exp(-d * (e.ctrlKey ? 0.012 : 0.0016)))), x, y);
+    clearActiveClade();
+  }, { passive: false });
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    const [x, y] = localXY(e); pts.set(e.pointerId, [x, y]);
+    if (pts.size === 1) { moved = 0; downT = performance.now(); samples = [{ t: downT, x, y }]; }
+    else moved = 99;
+    anim = null; inertia = false; vel = { x: 0, y: 0 }; dragging = true; pinch = 0; panel.classList.add("drag");
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const prev = pts.get(e.pointerId); if (!prev) return;
+    const [x, y] = localXY(e);
+    if (pts.size >= 2) {
+      pts.set(e.pointerId, [x, y]);
+      const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+      if (pinch) { view.x += cx - pcx; view.y += cy - pcy; zoomAt(d / pinch, cx, cy); }
+      pinch = d; pcx = cx; pcy = cy; clearActiveClade(); return;
+    }
+    const dx = x - prev[0], dy = y - prev[1]; moved += Math.abs(dx) + Math.abs(dy);
+    view.x += dx; view.y += dy; pts.set(e.pointerId, [x, y]);
+    const now = performance.now(); samples.push({ t: now, x, y }); while (samples.length > 2 && now - samples[0].t > 100) samples.shift();
+    if (moved > 8) clearActiveClade();
+    markDirty();
+  });
+  const up = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const [x, y] = localXY(e); pts.delete(e.pointerId); pinch = 0;
+    if (pts.size) return;
+    dragging = false; panel.classList.remove("drag");
+    const now = performance.now();
+    if (e.type === "pointerup" && moved < 8 && now - downT < 600) { tap(x, y, now); return; }
+    const s0 = samples[0], s1 = samples[samples.length - 1];
+    if (e.type === "pointerup" && s0 && s1 && now - s1.t < 90 && s1.t - s0.t > 12) {
+      const vx = (s1.x - s0.x) / (s1.t - s0.t), vy = (s1.y - s0.y) / (s1.t - s0.t);
+      if (Math.hypot(vx, vy) > 0.12) { vel = { x: vx, y: vy }; inertia = true; last = 0; schedule(); }
+    }
+  };
+  canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+  function hit(x, y) {
+    const wx = (x - view.x) / view.k, wy = (y - view.y) / view.k;
+    for (let i = nodes.length - 1; i >= 0; i--) { const p = pos.get(nodes[i].id); if (p && wx >= p.x && wx <= p.x + CARD_W && wy >= p.y && wy <= p.y + CARD_H + META_H - 8) return nodes[i]; }
+    return null;
+  }
+  function tap(x, y, now) {
+    const h = hit(x, y);
+    const dbl = now - lastTap.t < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 32;
+    lastTap = dbl ? { t: 0, x: 0, y: 0 } : { t: now, x, y };
+    if (dbl) { if (h) { select(h.id, { fly: true }); } else zoomAt(2, x, y, { animate: true }); return; }
+    if (h) select(h.id, { fly: isMobile() }); else if (selected) clearSel();
+  }
+
+  // ---- selection / sheet / bloom -----------------------------------------------------------------------------------
+  function say(m) { toast.textContent = m; toast.classList.add("on"); clearTimeout(say.t); say.t = setTimeout(() => toast.classList.remove("on"), 2600); }
+  const bloomVid = el("video", { class: "ev-bloomvid", muted: true, loop: true, playsinline: true, preload: "metadata", "webkit-playsinline": true });
+  bloomVid.muted = true; bloomVid.defaultMuted = true;
+  function select(id, { fly = false } = {}) {
+    if (!id) { clearSel(); return; }
+    const n = byId.get(id); if (!n) return;
+    selected = id; hot = lineageOf(id, byId, children);
+    selTitle.textContent = `${n.name} · ${rr(n)}${n.status === "crowned" ? " · crowned" : ""}`;
+    selBody.textContent = n.blurb;
+    const lin = [];
+    const pars = parentsOf(n).map((p) => byId.get(p)).filter(Boolean), kids = (children.get(id) ?? []).map((c) => byId.get(c)).filter(Boolean);
+    for (const p of pars) lin.push(el("button", { type: "button", text: `↑ ${p.name}`, onclick: () => select(p.id, { fly: true }) }));
+    for (const c of kids.slice(0, 6)) lin.push(el("button", { type: "button", text: `↓ ${c.name}`, onclick: () => select(c.id, { fly: true }) }));
+    if (kids.length > 6) lin.push(el("button", { type: "button", text: `+${kids.length - 6} more`, disabled: true }));
+    selLin.replaceChildren(...lin); selLin.style.display = lin.length ? "" : "none";
+    selMedia.replaceChildren();
+    if (!n.video) selMedia.append(el("img", { src: imgUrl(n, "full"), alt: `${n.name} specimen`, draggable: "false", decoding: "async" }));
+    selAct.replaceChildren(
+      ...[
+        isMobile() && mode === "gallery" ? el("button", { type: "button", text: "View in tree", onclick: () => { setMode("board"); select(id, { fly: true }); } }) : null,
+        el("button", { type: "button", text: "Save to Library", onclick: () => saveToLibrary([n]) }),
+        n.video ? el("button", { type: "button", class: "ev-playpause", text: "Pause bloom", onclick: (e) => toggleBloom(e.currentTarget) }) : null,
+        el("button", { type: "button", text: "Open photo", onclick: () => window.open(imgUrl(n, "full"), "_blank", "noopener") }),
+        el("button", { type: "button", text: "+ New branch", onclick: () => branch(n) }),
+      ].filter(Boolean));
+    sel.classList.add("on"); panel.classList.add("has-sel");
+    if (n.video) playBloom(n); else stopBloom();
+    if (fly || (!isMobile() && false)) focusNode(id); else markDirty();
   }
   function clearSel() {
-    selected = null; sel.classList.remove("on");
-    for (const c of cardEls.values()) c.classList.remove("hot", "dim");
-    for (const e of edgeEls) e.classList.remove("hot", "dim");
+    selected = null; hot = null; sel.classList.remove("on"); panel.classList.remove("has-sel"); stopBloom(); markDirty();
   }
   function playBloom(n) {
-    const ph = cardEls.get(n.id).querySelector(".ev-ph");
-    if (ph.querySelector("video")) return;
-    const v = el("video", { src: `${base}evolution/video/${n.file}.mp4`, muted: true, loop: true, playsinline: true, autoplay: true, preload: "metadata", poster: img(n, "thumb") });
-    v.muted = true; ph.prepend(v); v.play?.().catch(() => {});
+    bloomId = n.id;
+    if (bloomVid.dataset.id !== n.id) { bloomVid.dataset.id = n.id; bloomVid.poster = imgUrl(n, "full"); bloomVid.src = `${base}evolution/video/${n.file}.mp4`; }
+    if (isMobile()) { selMedia.replaceChildren(bloomVid); vhost.style.display = "none"; } else { vhost.replaceChildren(bloomVid); }
+    bloomVid.muted = true; bloomVid.play?.().catch(() => {});
+    placeVideo();
+  }
+  function stopBloom() { bloomId = null; try { bloomVid.pause(); } catch { /* none */ } vhost.style.display = "none"; if (bloomVid.parentNode) bloomVid.remove(); delete bloomVid.dataset.id; bloomVid.removeAttribute("src"); try { bloomVid.load(); } catch { /* none */ } }
+  function toggleBloom(btn) {
+    if (!bloomId) { const n = byId.get(selected); if (n?.video) playBloom(n); btn.textContent = "Pause bloom"; return; }
+    if (bloomVid.paused) { bloomVid.play?.().catch(() => {}); btn.textContent = "Pause bloom"; } else { bloomVid.pause(); btn.textContent = "Play bloom"; }
+  }
+  /** Desktop: the one bloom <video> rides on top of its canvas card (screen space, transform only). */
+  function placeVideo() {
+    if (!bloomId || isMobile() || mode === "gallery") { if (vhost.style.display !== "none") vhost.style.display = "none"; return; }
+    const p = pos.get(bloomId); if (!p) return;
+    const k = view.k, x = view.x + p.x * k, y = view.y + p.y * k, w = CARD_W * k, h = CARD_H * k;
+    if (w < 70 || x > W || y > H || x + w < 0 || y + h < 0) { vhost.style.display = "none"; return; }
+    vhost.style.cssText = `display:block;width:${w}px;height:${h}px;transform:translate(${x}px,${y}px);border-radius:${10 * k}px`;
   }
   function branch(n) {
-    const kids = nodes.filter((k) => k.parents?.body === n.id || k.parents?.traits === n.id);
-    if (kids.length) { select(n.id); say(`${kids.length} bred children light up`); }
-    else say("Child slots queue for the next GPU render batch");
+    const kids = nodes.filter((c) => c.parents?.body === n.id || c.parents?.traits === n.id);
+    if (kids.length) { say(`${kids.length} bred children light up`); } else say("Child slots queue for the next GPU render batch");
   }
   async function saveToLibrary(list) {
     try {
@@ -288,39 +512,138 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, b
       say(`${list.length} saved to Library`);
     } catch (e) { say("Save failed"); console.warn(e); }
   }
-  const saveAll = el("button", { type: "button", text: "Save all to Library", onclick: () => saveAll_() });
-  const saveAll_ = () => saveToLibrary(nodes.filter((n) => n.status !== "alive"));
-  ctl.prepend(saveAll);
-  const deadBtn = el("button", { type: "button", class: "ev-dead", text: "Dead ends shown", onclick: () => {
-    showDead = !showDead; ({ pos, width, height, byId } = layoutNodes(nodes, { showDead }));
-    deadBtn.textContent = showDead ? "Dead ends shown" : "Dead ends folded"; render(); fit(); selected = null; sel.classList.remove("on");
-  } });
-  ctl.prepend(deadBtn);
+
+  // ---- toolbar -----------------------------------------------------------------------------------------------------
   const modalVideo = el("video", { controls: true, playsinline: true, muted: true, preload: "none", src: `${base}evolution/video/creature_machine_showcase.mp4` });
   modalVideo.muted = true;
   const modal = el("div", { class: "ev-modal", role: "dialog", "aria-label": "Showcase film" }, modalVideo,
     el("button", { type: "button", text: "Close", onclick: () => { modal.classList.remove("on"); modalVideo.pause(); } }));
   panel.append(modal);
-  ctl.prepend(el("button", { type: "button", class: "ev-showcase", text: "▶ Watch Showcase", onclick: () => { modal.classList.add("on"); modalVideo.play?.().catch(() => {}); } }));
+  const deadBtn = el("button", { type: "button", class: "ev-dead ev-bonly", text: "Fold dead ends", onclick: () => {
+    showDead = !showDead; L = layoutNodes(nodes, { showDead }); ({ pos, width, height, byId } = L); buildEdges(); buildStrip();
+    deadBtn.textContent = showDead ? "Fold dead ends" : "Show dead ends"; clearSel(); homeFrame(); buildGallery();
+  } });
+  ctl.append(
+    el("button", { type: "button", class: "ev-showcase", text: "▶ Showcase", onclick: () => { modal.classList.add("on"); modalVideo.play?.().catch(() => {}); } }),
+    deadBtn,
+    el("button", { type: "button", class: "ev-saveall", text: "Save all", onclick: () => saveToLibrary(nodes.filter((n) => n.status !== "alive")) }),
+    el("button", { type: "button", class: "ev-bonly", text: "−", "aria-label": "Zoom out", onclick: () => zoomAt(0.8, undefined, undefined, { animate: true }) }),
+    el("button", { type: "button", class: "ev-bonly", text: "+", "aria-label": "Zoom in", onclick: () => zoomAt(1.25, undefined, undefined, { animate: true }) }),
+    el("button", { type: "button", class: "ev-bonly", text: "Fit", onclick: () => fit({ animate: true }) }));
 
-  // ?ev=<specimen id | "crowned"> selects a specimen, lights its lineage and zooms the board onto its card.
+  // ---- phone gallery -----------------------------------------------------------------------------------------------
+  function lineageChain(n) {
+    const out = []; const seen = new Set(); let cur = n;
+    while (cur) { const pid = cur.parents?.body ?? cur.parents?.traits; const p = pid ? byId.get(pid) : null; if (!p || seen.has(p.id)) break; seen.add(p.id); out.unshift(p); cur = p; }
+    return out;
+  }
+  function galCard(n) {
+    const c = el("div", { class: `gl-card ${n.status}`, "data-id": n.id, onclick: () => select(n.id) },
+      el("div", { class: "gl-ph" }, el("img", { src: imgUrl(n, "full"), alt: `${n.name} specimen`, loading: "lazy", decoding: "async", draggable: "false" }), n.video ? el("span", { class: "gl-play", text: "▶ BLOOM" }) : null),
+      el("div", { class: "gl-meta" }, el("span", { text: n.name }), el("span", { class: "gl-pill", text: rr(n) })));
+    return c;
+  }
+  function galHero(n) {
+    const ph = el("div", { class: "gl-ph" }, el("img", { src: imgUrl(n, "full"), alt: `${n.name} crowned specimen`, loading: "lazy", decoding: "async", draggable: "false" }));
+    const playBtn = el("button", { type: "button", class: "gl-play", text: "▶ Play bloom", onclick: (e) => {
+      e.stopPropagation(); const b = e.currentTarget;
+      let v = ph.querySelector("video");
+      if (!v) { v = el("video", { src: `${base}evolution/video/${n.file}.mp4`, muted: true, loop: true, playsinline: true, preload: "metadata", poster: imgUrl(n, "full") }); v.muted = true; ph.prepend(v); }
+      if (v.paused) { v.play?.().catch(() => {}); b.textContent = "❚❚ Pause"; } else { v.pause(); b.textContent = "▶ Play bloom"; }
+    } });
+    const chain = lineageChain(n);
+    return el("div", { class: "gl-hero", "data-id": n.id },
+      el("div", { style: "position:relative" }, ph, n.video ? playBtn : null),
+      el("div", { class: "gl-meta" }, el("span", { text: n.name }), el("span", { class: "gl-pill", text: rr(n) })),
+      chain.length ? el("div", { class: "gl-lin", "aria-label": "Lineage" }, ...chain.map((p) => el("img", { src: imgUrl(p, "thumb"), alt: `ancestor ${p.name}`, loading: "lazy", draggable: "false", onclick: () => select(p.id) }))) : null,
+      el("div", { class: "gl-act" },
+        el("button", { type: "button", text: "View in tree", onclick: () => { setMode("board"); select(n.id, { fly: true }); } }),
+        el("button", { type: "button", text: "Save to Library", onclick: () => saveToLibrary([n]) })));
+  }
+  function buildGallery() {
+    gallery.replaceChildren();
+    const crowned = nodes.filter((n) => n.status === "crowned");
+    gallery.append(el("div", { class: "gl-top" },
+      el("button", { type: "button", class: "ev-showcase", text: "▶ Watch Showcase", onclick: () => { modal.classList.add("on"); modalVideo.play?.().catch(() => {}); } }),
+      el("button", { type: "button", text: "Save all", onclick: () => saveToLibrary(nodes.filter((n) => n.status !== "alive")) })));
+    gallery.append(el("div", { class: "gl-h" }, "Crowned ", el("b", { text: "heroes" })));
+    for (const n of crowned) gallery.append(galHero(n));
+    L.clades.forEach((c, i) => {
+      gallery.append(el("div", { class: "gl-h" }, `Clade ${i + 1} · `, el("b", { text: byId.get(c.root)?.name ?? "" }), ` · ${c.ids.length} specimens`));
+      const grid = el("div", { class: "gl-grid" });
+      c.levels.forEach((lv) => { for (const id of lv) grid.append(galCard(byId.get(id))); });
+      gallery.append(grid);
+    });
+    if (L.shelf.length) {
+      gallery.append(el("div", { class: "gl-h" }, "Unbred ", el("b", { text: "founders" }), ` · ${L.shelf.length}`));
+      const grid = el("div", { class: "gl-grid" }); for (const id of L.shelf) grid.append(galCard(byId.get(id))); gallery.append(grid);
+    }
+  }
+  let galBuilt = false;
+  function setMode(m) {
+    mode = m === "gallery" && isMobile() ? "gallery" : "board";
+    bTree.setAttribute("aria-pressed", String(mode === "board")); bGal.setAttribute("aria-pressed", String(mode === "gallery"));
+    panel.classList.toggle("gal", mode === "gallery");
+    if (mode === "gallery") { if (!galBuilt) { galBuilt = true; buildGallery(); } stopBloomIfGallery(); }
+    else { last = 0; resize(); markDirty(); if (selected) { const id = selected; select(id, { fly: true }); } }
+    for (const b of ctl.querySelectorAll(".ev-bonly")) b.style.display = mode === "gallery" ? "none" : "";
+  }
+  function stopBloomIfGallery() { if (bloomId) { try { bloomVid.pause(); } catch { /* none */ } } }
+  mq.addEventListener?.("change", () => { if (!isMobile() && mode === "gallery") setMode("board"); if (on) { setTimeout(() => { resize(); }, 0); } });
+
+  // ---- deep links, lifecycle ---------------------------------------------------------------------------------------
   function deepLink() {
     const want = new URLSearchParams(location.search).get("ev");
-    if (!want) return;
+    if (!want) return false;
     const n = want === "crowned" ? nodes.find((x) => x.status === "crowned") : nodes.find((x) => x.id === want || x.file === want);
-    if (!n) return;
-    const r = panel.getBoundingClientRect(), p = pos.get(n.id), k = Math.min(1, r.width / (CARD_W + 60));
-    view = { k, x: r.width / 2 - (p.x + CARD_W / 2) * k, y: r.height / 2 - (p.y + CARD_H / 2) * k - 40 }; apply();
+    if (!n) return false;
     select(n.id);
+    const mobile = isMobile();
+    const k = mobile ? Math.min(1.25, (W * 0.8) / CARD_W) : Math.min(1, W / (CARD_W + 60));
+    const p = pos.get(n.id), top = chromeTop(), bottom = mobile ? (sel.offsetHeight || 240) + 8 : 120;
+    const cy = top + Math.max(60, (H - top - bottom) / 2);
+    setView({ k, x: W / 2 - (p.x + CARD_W / 2) * k, y: cy - (p.y + (CARD_H + 20) / 2) * k });
+    return true;
   }
-  let fitted = false;
-  const paint = () => {
-    const on = shell.state.view === "evolution";
-    panel.classList.toggle("on", on); panel.setAttribute("aria-hidden", String(!on));
-    if (on) { place(); if (!fitted) { fitted = true; requestAnimationFrame(() => { fit(); deepLink(); }); } }
+  const syncTop = () => {
+    const vb = document.getElementById("ta-view")?.getBoundingClientRect();
+    const t = vb && vb.height ? Math.max(48, Math.ceil(vb.bottom) + 8) : 64;
+    document.documentElement.style.setProperty("--ev-top", `${t}px`);
   };
-  shell.subscribe(paint); paint();
-  addEventListener("resize", () => { if (panel.classList.contains("on")) { place(); } });
-  window.__creatureBoard = { nodes, select, fit, zoomAt, get view() { return view; } };
+  let framed = false;
+  const paint = () => {
+    const v = shell.state.view === "evolution";
+    document.documentElement.classList.toggle("ta-evo-on", v);
+    panel.classList.toggle("on", v); panel.setAttribute("aria-hidden", String(!v));
+    on = v;
+    if (v) {
+      syncTop(); resize(); readBg();
+      if (!framed && W) { framed = true; if (!deepLink()) homeFrame(); }
+      buildStripOnce();
+      markDirty();
+    } else { stopBloomIfGallery(); }
+  };
+  let stripBuilt = false;
+  const buildStripOnce = () => { if (!stripBuilt) { stripBuilt = true; buildStrip(); } };
+  new ResizeObserver(() => { if (on) { resize(); } }).observe(panel);
+  addEventListener("resize", () => { if (on) { syncTop(); resize(); } });
+  addEventListener("orientationchange", () => setTimeout(() => { if (on) { syncTop(); resize(); } }, 200));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) markDirty(); });
+  shell.subscribe(paint);
+  // the lens lays the nav out after our subscriber on first paint; re-measure once the next frame settles
+  paint(); requestAnimationFrame(() => { if (on) { syncTop(); resize(); } });
+  setMode("board");
+
+  const stats = () => ({
+    renderer: "canvas", dpr, mobile: isMobile(), mode, visibleCards, totalCards: nodes.length,
+    fullLoaded: q.count("full/"), thumbLoaded: q.count("thumb/"), tinyLoaded: q.count("tiny/"), fullRequested: [...q.map.keys()].filter((k) => k.startsWith("full/")).length,
+    queue: { ...q.stats, active: q.active }, fps: fpsTimes.length > 1 ? Math.round(((fpsTimes.length - 1) * 1000) / (fpsTimes[fpsTimes.length - 1] - fpsTimes[0])) : 0,
+    drawMs: +lastDrawMs.toFixed(2), draws: drawCount, domCards: panel.querySelectorAll(".ev-card").length, k: view.k, idle: !raf && !anim && !inertia,
+    video: bloomId ? { id: bloomId, readyState: bloomVid.readyState, paused: bloomVid.paused } : null,
+  });
+  window.__creatureBoard = {
+    nodes, select, fit: (o) => fit(o), zoomAt, setMode, frameClade, focusNode, stats, get view() { return view; }, get mode() { return mode; },
+    get selected() { return selected; }, get clades() { return L.clades; }, flush: () => { dirty = true; frame(performance.now()); },
+  };
   return { paint, select, fit };
 }

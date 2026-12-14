@@ -1,16 +1,19 @@
 // Taste Atlas landing: sign-in stack, importer hub, recent imports. Plain ES module, no dependencies.
-import { upsertBookmarks, listBookmarks, clearAll, exportJson, getSummary, cachedSummary } from "./bookmark-store.js";
+import { upsertBookmarks, upsertGraph, listBookmarks, clearAll, exportJson, getSummary, cachedSummary } from "./bookmark-store.js";
 import { normalizeXExport } from "./taste-classifier.js";
 import { ingestFiles, ingestText, loadSample, summarizeResults, SERVER_IMPORTS, batchLine, LEAK_MESSAGE, isFollowsOnly, MAKERS_HREF, MAKERS_CTA, mountPastePreview } from "./import-sheet.js";
+import { seedTrendingDemoIfEmpty, setDemoDismissed } from "./demo-feed.js";
 import { countsLine, renderOwnership } from "./taste-account.js";
 import { detectPrivateImport } from "./entities.js";
 import { roadmapConnectors } from "./connectors.js";
-import { TECHNIQUES } from "./taxonomy.js";
+import { OPERATIONS, TECHNIQUES } from "./taxonomy.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const THEME_KEY = "atlas-theme"; // the Radial Atlas engine persists `${NS}-theme` with NS "atlas"
 const TECH_NAME = new Map(TECHNIQUES.map((t) => [t.id, t.name]));
+const TECH_OP = new Map(TECHNIQUES.map((t) => [t.id, t.op]));
+const OP_NAME = new Map(OPERATIONS.map((o) => [o.id, o.name]));
 
 const AUTH_ERRORS = {
   provider_not_configured: "That provider is not configured on this deployment yet.",
@@ -32,7 +35,7 @@ const IMPORT_ERRORS = {
   X_CREDITS_REQUIRED: "The X API needs paid access or credits for bookmarks. Drop an export file or try the samples instead.",
 };
 
-const state = { providers: null, session: null, setup: null, x: { pages: 0, total: 0, next: null, techs: {} }, gh: { total: 0, next: null }, yt: { total: 0, next: null } };
+const state = { providers: null, session: null, setup: null, op: "all", items: [], x: { pages: 0, total: 0, next: null, techs: {} }, gh: { total: 0, next: null }, yt: { total: 0, next: null } };
 
 // ---------- theme ----------
 function applyTheme(t) {
@@ -67,19 +70,25 @@ async function api(path, opts) {
 // ---------- providers / sign-in ----------
 function renderProviders() {
   const p = state.providers?.providers;
+  let anyConfigured = false;
   for (const btn of $$(".prov")) {
     const id = btn.dataset.provider;
     const conn = state.session?.connections?.[id];
     const cfg = p?.[id];
+    if (cfg?.configured) anyConfigured = true;
     btn.classList.toggle("ready", Boolean(cfg?.configured));
     btn.classList.toggle("on", Boolean(conn));
     $("[data-state]", btn).textContent = conn ? "Connected" : cfg ? (cfg.configured ? "Ready" : "Set up") : "";
   }
+  const disc = $("#auth-disclosure");
+  if (disc && (anyConfigured || state.session?.authenticated || state.pendingSetup)) disc.open = true;
 }
 
 function openSetup(id) {
   const cfg = state.providers?.providers?.[id];
   if (!cfg) { note("Provider details are unavailable right now.", true); return; }
+  const disc = $("#auth-disclosure");
+  if (disc) disc.open = true;
   state.setup = id;
   $("#setup-name").textContent = cfg.label; $("#setup-name2").textContent = cfg.label;
   $("#setup-cb").textContent = cfg.callbackUrl;
@@ -257,23 +266,86 @@ async function importSamples() {
   $("#import").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-// ---------- recent imports ----------
+async function reloadTrendingDemo() {
+  const res = await seedTrendingDemoIfEmpty({ getSummary, upsertBookmarks, upsertGraph }, { force: true });
+  say(`Loaded ${res.bookmarks} trending UI/UX references and ${res.follows} followed makers. Click any card to inspect it in the Atlas.`, "good");
+  await refresh();
+  $("#trending")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ---------- trending showcase / library cards ----------
+function opOf(b) {
+  return b.op ?? TECH_OP.get(b.technique) ?? null;
+}
+
 function tile(b) {
-  const li = document.createElement("li"); li.className = "tile"; li.dataset.src = b.sourceApp;
+  const li = document.createElement("li"); li.className = "tile"; li.dataset.src = b.sourceApp; li.dataset.id = b.id;
+  if (opOf(b)) li.dataset.op = opOf(b);
+  const atlasHref = `/atlas?focus=${encodeURIComponent(b.id)}`;
+  const cardLink = document.createElement("a"); cardLink.className = "tile-open"; cardLink.href = atlasHref;
   const art = document.createElement("div"); art.className = "art";
+  const q = document.createElement("q"); q.textContent = (b.text || b.title || "").slice(0, 140); art.append(q);
   if (b.thumb && /^https:/.test(b.thumb)) {
-    const img = document.createElement("img"); img.loading = "lazy"; img.decoding = "async"; img.alt = ""; img.referrerPolicy = "no-referrer"; img.src = b.thumb;
+    const img = document.createElement("img"); img.loading = "lazy"; img.decoding = "async"; img.alt = b.title ?? ""; img.referrerPolicy = "no-referrer"; img.src = b.thumb;
     img.addEventListener("error", () => img.remove());
     art.append(img);
   }
-  const q = document.createElement("q"); q.textContent = (b.text || b.title || "").slice(0, 140); art.append(q);
   const meta = document.createElement("div"); meta.className = "meta";
-  const tech = document.createElement("div"); tech.className = "tech"; tech.textContent = TECH_NAME.get(b.technique) ?? b.technique;
-  const who = document.createElement("div"); who.className = "who"; who.textContent = b.author ? `@${b.author}` : b.title ?? "";
+  const top = document.createElement("div"); top.className = "tile-top";
+  const tech = document.createElement("span"); tech.className = "tech"; tech.textContent = TECH_NAME.get(b.technique) ?? b.technique;
+  const opTag = document.createElement("span"); opTag.className = "op-tag"; opTag.textContent = OP_NAME.get(opOf(b)) ?? "";
+  top.append(tech, opTag);
+  const ttl = document.createElement("h3"); ttl.className = "tile-title"; ttl.textContent = b.title || (b.text || "").slice(0, 80);
+  const noteText = document.createElement("p"); noteText.className = "tile-note"; noteText.textContent = (b.text || "").slice(0, 130);
+  meta.append(top, ttl);
+  if (b.text && b.text !== b.title) meta.append(noteText);
+  cardLink.append(art, meta);
+  const foot = document.createElement("div"); foot.className = "tile-foot";
+  const who = document.createElement("span"); who.className = "who"; who.textContent = b.author ? `@${b.author}` : "";
   const badges = document.createElement("div"); badges.className = "badges";
-  for (const t of [b.sourceApp, b.sample ? "sample" : null].filter(Boolean)) badges.append(Object.assign(document.createElement("span"), { textContent: t }));
-  meta.append(tech, who, badges); li.append(art, meta);
+  for (const t of [b.sourceApp, b.demo ? "trending" : b.sample ? "sample" : null].filter(Boolean)) {
+    badges.append(Object.assign(document.createElement("span"), { textContent: t }));
+  }
+  foot.append(who, badges);
+  if (b.url && /^https?:\/\//i.test(b.url)) {
+    const ext = document.createElement("a");
+    ext.className = "tile-ext"; ext.href = b.url; ext.target = "_blank"; ext.rel = "noopener noreferrer";
+    ext.title = "Open original source"; ext.setAttribute("aria-label", `Open ${b.title || "source"} in a new tab`);
+    ext.textContent = "Source ↗";
+    foot.append(ext);
+  }
+  li.append(cardLink, foot);
   return li;
+}
+
+function renderOpFilter(list) {
+  const bar = $("#op-filter");
+  if (!bar) return;
+  if (!list.length) { bar.replaceChildren(); return; }
+  const counts = new Map();
+  for (const b of list) {
+    const o = opOf(b);
+    if (o) counts.set(o, (counts.get(o) ?? 0) + 1);
+  }
+  const defs = [{ id: "all", name: "All", n: list.length }, ...OPERATIONS.filter((o) => counts.has(o.id)).map((o) => ({ id: o.id, name: o.name, n: counts.get(o.id) }))];
+  if (state.op !== "all" && !counts.has(state.op)) state.op = "all";
+  bar.replaceChildren(...defs.map((d) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `op-pill${state.op === d.id ? " on" : ""}`;
+    btn.dataset.op = d.id;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(state.op === d.id));
+    btn.textContent = `${d.name} (${d.n})`;
+    btn.addEventListener("click", () => { state.op = d.id; renderOpFilter(state.items); renderStrip(); });
+    return btn;
+  }));
+}
+
+function renderStrip() {
+  const strip = $("#strip");
+  const filtered = state.op === "all" ? state.items : state.items.filter((b) => opOf(b) === state.op);
+  strip.replaceChildren(...filtered.slice(0, 24).map(tile));
 }
 
 // Saves and follows are counted apart: a follows-only import must not read as "0 imported".
@@ -288,10 +360,14 @@ function renderCounts(sum) {
 
 async function refresh() {
   const list = await listBookmarks();
+  state.items = list;
   const { saved, follows } = renderCounts(await getSummary());
-  const strip = $("#strip");
-  strip.replaceChildren(...list.slice(0, 24).map(tile));
-  $("#strip-empty").hidden = list.length > 0 || follows > 0;
+  renderOpFilter(list);
+  renderStrip();
+  const isEmpty = list.length === 0 && follows === 0;
+  $("#strip-empty").hidden = !isEmpty;
+  const reloadBtn = $("#reload-demo");
+  if (reloadBtn) reloadBtn.hidden = !isEmpty;
   $("#clear").disabled = $("#export").disabled = saved + follows === 0;
   const cta = $("#open-atlas");
   cta.setAttribute("aria-disabled", String(saved + follows === 0));
@@ -366,11 +442,15 @@ function init() {
     if (r.ok) { $("#b-text").value = ""; pastePreview.reset(); await refresh(); }
   });
   $("#export").addEventListener("click", download);
-  $("#clear").addEventListener("click", async () => { if (!confirm("Remove every save and follow from this browser?")) return; await clearAll(); state.x = { pages: 0, total: 0, next: null, techs: {} }; state.yt = { total: 0, next: null }; renderXProgress(); $("#yt-pages").textContent = "0 channels followed"; say("Imports cleared."); await refresh(); });
+  $("#reload-demo")?.addEventListener("click", reloadTrendingDemo);
+  $("#empty-reload")?.addEventListener("click", reloadTrendingDemo);
+  $("#clear").addEventListener("click", async () => { if (!confirm("Remove every save and follow from this browser?")) return; setDemoDismissed(true); await clearAll(); state.op = "all"; state.x = { pages: 0, total: 0, next: null, techs: {} }; state.yt = { total: 0, next: null }; renderXProgress(); $("#yt-pages").textContent = "0 channels followed"; say("Library cleared. Reload the trending UI/UX demo or drop your own bookmarks anytime."); await refresh(); });
   $("#roadmap").replaceChildren(...roadmapConnectors().map((c) => Object.assign(document.createElement("li"), { textContent: c.label, title: c.blurb })));
 
   handleQuery();
-  refresh().then(() => getSummary().catch(() => {}));
+  seedTrendingDemoIfEmpty({ getSummary, upsertBookmarks, upsertGraph })
+    .catch(() => null)
+    .finally(() => refresh().then(() => getSummary().catch(() => {})));
   addEventListener("taste:bookmarks-changed", (e) => { renderCounts(e.detail); });
   addEventListener("taste:graph-changed", () => { refresh().catch(() => {}); });
   loadAuth().then(() => {

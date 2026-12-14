@@ -14,7 +14,8 @@ import { THEORY_SCHOOLS, AI_ROLES, STACK_SURFACES, theoryById, aiRoleById, surfa
 import { drawNodeIcon, iconSVG, iconKeyForNode } from "./icons.js";
 import { specimenMarkup, createSpecimenCache } from "./specimen-cache.js";
 import { parseUrlOrJsonInput, classifyBookmark, stableHash } from "./taste-classifier.js";
-import { listBookmarks } from "./bookmark-store.js";
+import { listBookmarks, getSummary, upsertBookmarks, upsertGraph } from "./bookmark-store.js";
+import { seedTrendingDemoIfEmpty } from "./demo-feed.js";
 import { assertSafePublicImport } from "./entities.js";
 
 const RAMPS = {
@@ -336,7 +337,15 @@ export function createTasteAdapter({ onImageReady, thumbCacheFactory, namespaceS
         getJson("./data/work-links.json"),
       ]);
     // Merge bookmarks imported on the landing page (IndexedDB) so they appear in the atlas without a server.
-    const imported = await listBookmarks().catch(() => []);
+    let imported = await listBookmarks().catch(() => []);
+    if (!imported.length && !(bookmarks?.items?.length) && typeof location !== "undefined") {
+      const q = new URLSearchParams(location.search);
+      const wantsDemo = q.get("film") !== "1" && (q.get("demo") === "1" || location.protocol === "https:");
+      if (wantsDemo) {
+        const res = await seedTrendingDemoIfEmpty({ getSummary, upsertBookmarks, upsertGraph }).catch(() => null);
+        if (res?.seeded) imported = await listBookmarks().catch(() => []);
+      }
+    }
     if (imported.length) bookmarks = { ...(bookmarks ?? {}), items: [...(bookmarks?.items ?? []), ...imported] };
     catalog = buildTasteCatalog({ bookmarks, sources, history, links, work, workLinks });
     // Sync dynamic facets (e.g., private source layers if present) onto the shared array.

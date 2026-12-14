@@ -68,3 +68,14 @@ test("ImageQueue bounds concurrency, prioritises near cards and evicts old full 
   assert.equal(q.count("full/"), 2);
   assert.ok(q.stats.evicted >= 2);
 });
+
+test("evolution reference links are canonical public HTTPS URLs", async () => {
+  const { EVOLUTION_REFS } = await import("../src/evolution-view.js");
+  assert.ok(EVOLUTION_REFS.length >= 3);
+  for (const r of EVOLUTION_REFS) {
+    assert.match(r.href, /^https:\/\//);
+    assert.doesNotMatch(r.href, /127\.0\.0\.1|localhost|\.ts\.net/);
+  }
+  assert.ok(EVOLUTION_REFS.some((r) => r.href === "https://sketch.async.systems/26121410-shoal/"));
+  assert.ok(EVOLUTION_REFS.some((r) => r.href === "https://github.com/ttillberg/codevember-2026"));
+});

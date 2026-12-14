@@ -11,6 +11,12 @@ import {
 
 export { layoutNodes, lineageOf };
 
+export const EVOLUTION_REFS = Object.freeze([
+  { label: "Florian Baumann", href: "https://x.com/_florianbaumann/status/2131483088173617181", title: "Original Creature Machine artwork & guide" },
+  { label: "Theo · Shoal (WebGPU)", href: "https://sketch.async.systems/26121410-shoal/", title: "Theo Tillberg realtime Three.js WebGPU + TSL + xyflow demo (source private)" },
+  { label: "ttillberg/codevember-2026", href: "https://github.com/ttillberg/codevember-2026", title: "Theo Tillberg public MIT Three.js creative-coding repo" },
+]);
+
 const SRC = "creature-machine";
 const GOLD = "#d7b986";
 
@@ -25,6 +31,12 @@ html.ta-evo-on #atlas,html.ta-evo-on #rail,html.ta-evo-on #sheet,html.ta-evo-on 
 #ta-evolution .ev-hud{position:absolute;left:12px;top:10px;z-index:3;pointer-events:none}
 #ta-evolution .ev-hud h2{margin:0;font:italic 500 22px "Instrument Serif",Georgia,serif}
 #ta-evolution .ev-hud div{margin-top:2px;font:400 11px "IBM Plex Mono",ui-monospace,monospace;color:var(--mute,#9b958b)}
+#ta-evolution .ev-refs{margin-top:4px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+#ta-evolution .ev-refs a{pointer-events:auto;color:var(--mute,#9b958b);text-decoration:none;border-bottom:1px solid rgba(236,231,220,.18);transition:color .15s,border-color .15s}
+#ta-evolution .ev-refs a:hover{color:${GOLD};border-color:${GOLD}}
+#ta-evolution .gl-refs{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0 2px 12px;font:400 11px "IBM Plex Mono",ui-monospace,monospace;color:var(--mute,#9b958b)}
+#ta-evolution .gl-refs a{color:var(--mute,#9b958b);text-decoration:none;border-bottom:1px solid rgba(236,231,220,.2)}
+#ta-evolution .gl-refs a:hover{color:${GOLD};border-color:${GOLD}}
 #ta-evolution button{font-family:"Instrument Sans",system-ui,sans-serif;touch-action:manipulation}
 #ta-evolution .ev-ctl{position:absolute;right:12px;bottom:12px;z-index:4;display:flex;flex-wrap:nowrap;gap:6px;max-width:calc(100% - 24px);overflow-x:auto;scrollbar-width:none}
 #ta-evolution .ev-ctl::-webkit-scrollbar{display:none}
@@ -155,7 +167,11 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, a
   const canvas = el("canvas", { class: "ev-canvas", role: "img", "aria-label": `Evolution board: ${nodes.length} specimens in ${data.generations} generations` });
   const ctx = canvas.getContext("2d", { alpha: false });
   const vhost = el("div", { class: "ev-vhost" });
-  const hud = el("div", { class: "ev-hud" }, el("h2", { text: "Evolution Board" }), el("div", { class: "ev-count", text: `${nodes.length} specimens · ${data.generations} generations · ${data.crowned} crowned` }));
+  const refLinks = (cls) => el("div", { class: cls, "aria-label": "References" },
+    el("span", { text: "Refs:" }),
+    ...EVOLUTION_REFS.map((r) => el("a", { href: r.href, target: "_blank", rel: "noopener noreferrer", title: r.title, text: `${r.label} ↗` })),
+  );
+  const hud = el("div", { class: "ev-hud" }, el("h2", { text: "Evolution Board" }), el("div", { class: "ev-count", text: `${nodes.length} specimens · ${data.generations} generations · ${data.crowned} crowned` }), refLinks("ev-refs"));
   const toast = el("div", { class: "ev-toast", role: "status" });
   const gallery = el("div", { class: "ev-gallery", "aria-label": "Specimen gallery" });
   const seg = el("div", { class: "ev-seg", role: "group", "aria-label": "Mobile view" });
@@ -565,7 +581,8 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, a
     const crowned = nodes.filter((n) => n.status === "crowned");
     gallery.append(el("div", { class: "gl-top" },
       el("button", { type: "button", class: "ev-showcase", text: "▶ Watch Showcase", onclick: () => { modal.classList.add("on"); modalVideo.play?.().catch(() => {}); } }),
-      el("button", { type: "button", text: "Save all", onclick: () => saveToLibrary(nodes.filter((n) => n.status !== "alive")) })));
+      el("button", { type: "button", text: "Save all", onclick: () => saveToLibrary(nodes.filter((n) => n.status !== "alive")) })),
+      refLinks("gl-refs"));
     gallery.append(el("div", { class: "gl-h" }, "Crowned ", el("b", { text: "heroes" })));
     for (const n of crowned) gallery.append(galHero(n));
     L.clades.forEach((c, i) => {

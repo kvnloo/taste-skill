@@ -27,36 +27,44 @@
 <main>
   <section class="hero" id="signin">
     <div class="hero-copy">
-      <p class="eyebrow">Radial Taste Atlas</p>
+      <p class="eyebrow">Radial Taste Atlas · Live Demo</p>
       <h1>Turn saved bookmarks into a visual craft atlas.</h1>
-      <p class="lede">Bring in what you have saved on X, GitHub, YouTube and in your browser. Every item is filed under one of 30 visual techniques, so a pile of links becomes a map you can read.</p>
-      <p class="lede sub">Imports stay on this device. Sign-in only lets the server fetch your saved posts for you.</p>
+      <p class="lede">Explore 20 trending UI/UX &amp; design-engineering references filed across 30 visual techniques — play with the radial map, Library and Makers lens right now, no sign-in required.</p>
+      <p class="lede sub">Everything stays in this browser (IndexedDB). Add your own links, exports or optional OAuth imports below.</p>
 
-      <div class="auth" id="auth-stack" role="group" aria-label="Sign in">
-        <button class="prov" data-provider="x" type="button"><span class="glyph" aria-hidden="true">𝕏</span><span class="prov-t"><b>Continue with X</b><i>OAuth 2.0 · imports X bookmarks</i></span><span class="state" data-state></span></button>
-        <button class="prov" data-provider="github" type="button"><span class="glyph" aria-hidden="true">GH</span><span class="prov-t"><b>Continue with GitHub</b><i>Stars &amp; identity</i></span><span class="state" data-state></span></button>
-        <button class="prov" data-provider="google" type="button"><span class="glyph" aria-hidden="true">G</span><span class="prov-t"><b>Continue with Google</b><i>Identity · YouTube subscriptions</i></span><span class="state" data-state></span></button>
-        <button class="prov" data-provider="apple" type="button"><span class="glyph" aria-hidden="true">A</span><span class="prov-t"><b>Continue with Apple</b><i>Identity</i></span><span class="state" data-state></span></button>
+      <div class="hero-actions">
+        <a class="btn solid hero-cta" href="/atlas" id="hero-play">Explore live UI/UX atlas →</a>
+        <a class="btn hero-cta" href="#trending" id="hero-browse">Browse trending UI/UX feed ↓</a>
       </div>
-      <p class="auth-note" id="auth-note" role="status" aria-live="polite"></p>
 
-      <section class="sheet" id="setup" hidden aria-labelledby="setup-title">
-        <div class="sheet-head"><h2 id="setup-title">Set up <span id="setup-name">provider</span></h2><button class="icon-btn" id="setup-close" type="button" aria-label="Close setup">×</button></div>
-        <p class="sheet-p">This deployment has no <span id="setup-name2">provider</span> app configured yet. Add it once, then sign-in works for everyone.</p>
-        <dl class="kv">
-          <dt>Callback URL</dt>
-          <dd class="copyrow"><code id="setup-cb"></code><button type="button" class="chip" id="setup-copy">Copy</button></dd>
-          <dt>Environment variables</dt>
-          <dd><ul class="env" id="setup-env"></ul></dd>
-          <dt>Scopes</dt>
-          <dd><code id="setup-scopes"></code></dd>
-        </dl>
-        <p class="sheet-p" id="setup-session" hidden>Also set <code>SESSION_SECRET</code> to a long random string so sessions can be encrypted.</p>
-        <div class="sheet-actions">
-          <button type="button" class="btn solid" id="setup-sample">Try the multi-source sample</button>
-          <a class="btn" href="#import">Drop an X export instead</a>
+      <details class="auth-disclosure" id="auth-disclosure">
+        <summary>Optional: connect X, GitHub, Google or Apple to pull your own saves</summary>
+        <div class="auth" id="auth-stack" role="group" aria-label="Sign in">
+          <button class="prov" data-provider="x" type="button"><span class="glyph" aria-hidden="true">𝕏</span><span class="prov-t"><b>Continue with X</b><i>OAuth 2.0 · imports X bookmarks</i></span><span class="state" data-state></span></button>
+          <button class="prov" data-provider="github" type="button"><span class="glyph" aria-hidden="true">GH</span><span class="prov-t"><b>Continue with GitHub</b><i>Stars &amp; identity</i></span><span class="state" data-state></span></button>
+          <button class="prov" data-provider="google" type="button"><span class="glyph" aria-hidden="true">G</span><span class="prov-t"><b>Continue with Google</b><i>Identity · YouTube subscriptions</i></span><span class="state" data-state></span></button>
+          <button class="prov" data-provider="apple" type="button"><span class="glyph" aria-hidden="true">A</span><span class="prov-t"><b>Continue with Apple</b><i>Identity</i></span><span class="state" data-state></span></button>
         </div>
-      </section>
+        <p class="auth-note" id="auth-note" role="status" aria-live="polite"></p>
+
+        <section class="sheet" id="setup" hidden aria-labelledby="setup-title">
+          <div class="sheet-head"><h2 id="setup-title">Set up <span id="setup-name">provider</span></h2><button class="icon-btn" id="setup-close" type="button" aria-label="Close setup">×</button></div>
+          <p class="sheet-p">This deployment has no <span id="setup-name2">provider</span> app configured yet. Add it once, then sign-in works for everyone.</p>
+          <dl class="kv">
+            <dt>Callback URL</dt>
+            <dd class="copyrow"><code id="setup-cb"></code><button type="button" class="chip" id="setup-copy">Copy</button></dd>
+            <dt>Environment variables</dt>
+            <dd><ul class="env" id="setup-env"></ul></dd>
+            <dt>Scopes</dt>
+            <dd><code id="setup-scopes"></code></dd>
+          </dl>
+          <p class="sheet-p" id="setup-session" hidden>Also set <code>SESSION_SECRET</code> to a long random string so sessions can be encrypted.</p>
+          <div class="sheet-actions">
+            <button type="button" class="btn solid" id="setup-sample">Try the multi-source sample</button>
+            <a class="btn" href="#import">Drop an X export instead</a>
+          </div>
+        </section>
+      </details>
     </div>
 
     <figure class="demo">
@@ -71,6 +79,24 @@
       </div>
       <figcaption>Taste Atlas · 30 techniques across 6 visual operations</figcaption>
     </figure>
+  </section>
+
+  <section class="showcase" id="trending" aria-labelledby="trending-title">
+    <div class="recent-head">
+      <div>
+        <p class="eyebrow">Pre-loaded Demo · No Sign-in Needed</p>
+        <h2 id="trending-title">Trending UI/UX &amp; Design Craft</h2>
+      </div>
+      <div class="row">
+        <button type="button" class="btn" id="reload-demo" hidden>Load trending UI/UX demo</button>
+        <button type="button" class="btn" id="export">Export JSON</button>
+        <button type="button" class="btn danger" id="clear">Clear library</button>
+        <a class="btn solid" href="/atlas" id="open-atlas">Open in Radial Taste Atlas →</a>
+      </div>
+    </div>
+    <div class="op-filter" id="op-filter" role="tablist" aria-label="Filter by visual operation"></div>
+    <ul class="strip" id="strip"></ul>
+    <p class="empty" id="strip-empty" hidden>Library cleared. <button type="button" class="inline-btn" id="empty-reload">Reload the 20 trending UI/UX references</button> or drop your own bookmarks below.</p>
   </section>
 
   <section class="hub" id="import" aria-labelledby="hub-title">
@@ -141,19 +167,6 @@
     <p class="status" id="status" role="status" aria-live="polite"></p>
 
     <div class="roadmap" aria-label="Connectors on the roadmap"><span class="roadmap-l">Next</span><ul id="roadmap"></ul></div>
-
-    <div class="recent">
-      <div class="recent-head">
-        <h3>Recent imports</h3>
-        <div class="row">
-          <button type="button" class="btn" id="export">Export JSON</button>
-          <button type="button" class="btn danger" id="clear">Clear imports</button>
-          <a class="btn solid" href="/atlas" id="open-atlas">Open in Radial Taste Atlas →</a>
-        </div>
-      </div>
-      <ul class="strip" id="strip"></ul>
-      <p class="empty" id="strip-empty">Nothing imported yet. Try the multi-source sample to see how items are filed.</p>
-    </div>
   </section>
 </main>
 

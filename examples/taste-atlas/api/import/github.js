@@ -8,7 +8,7 @@ export const starsUrl = (page) => `https://api.github.com/user/starred?per_page=
 export default async function handler(req, res, deps = {}) {
   const fetchImpl = deps.fetch ?? fetch;
   if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method_not_allowed" }, { Allow: "POST" });
-  const conn = readSession(req).connections?.github;
+  const conn = readSession(req, process.env, deps.now ?? Date.now()).connections?.github;
   if (!conn?.accessToken) return sendJson(res, 401, { ok: false, error: "GITHUB_NOT_CONNECTED", message: "Connect your GitHub account first." });
 
   const body = await readBodyObject(req);

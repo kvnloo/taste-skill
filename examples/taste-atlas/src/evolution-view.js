@@ -41,6 +41,7 @@ html.ta-evo-on #atlas,html.ta-evo-on #rail,html.ta-evo-on #sheet,html.ta-evo-on 
 #ta-evolution .ev-ctl{position:absolute;right:12px;bottom:12px;z-index:4;display:flex;flex-wrap:nowrap;gap:6px;max-width:calc(100% - 24px);overflow-x:auto;scrollbar-width:none}
 #ta-evolution .ev-ctl::-webkit-scrollbar{display:none}
 #ta-evolution .ev-ctl button,#ta-evolution .ev-act button,#ta-evolution .ev-seg button,#ta-evolution .ev-clades button{flex:none;white-space:nowrap;font:600 12px "Instrument Sans",system-ui,sans-serif;color:var(--ink,#eee9df);background:var(--panel,#14161a);border:1px solid var(--line2,#2a2d33);border-radius:999px;padding:7px 13px;cursor:pointer;min-height:34px}
+#ta-evolution .ev-ctl .ev-s{display:none}
 #ta-evolution .ev-ctl button:hover,#ta-evolution .ev-act button:hover,#ta-evolution .ev-clades button:hover{border-color:${GOLD}}
 #ta-evolution .ev-seg{position:absolute;right:10px;top:9px;z-index:4;display:none;padding:3px;gap:2px;border:1px solid var(--line2,#2a2d33);border-radius:999px;background:var(--panel,#14161a)}
 #ta-evolution .ev-seg button{border:0;background:transparent;color:var(--mute,#9b958b);min-height:30px;padding:5px 12px}
@@ -99,7 +100,15 @@ html.ta-evo-on #atlas,html.ta-evo-on #rail,html.ta-evo-on #sheet,html.ta-evo-on 
   #ta-evolution .ev-seg{display:flex}
   #ta-evolution:not(.gal) .ev-clades{display:flex}
   #ta-evolution .ev-ctl{left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-width:none;justify-content:flex-start}
-  #ta-evolution .ev-ctl button{min-height:40px;padding:8px 14px}
+  #ta-evolution .ev-ctl button{min-height:44px;min-width:44px;padding:8px 14px}
+  /* Clade chips: 44px tap rows with the pill drawn inside, and a right-edge fade so the strip reads as scrollable. */
+  #ta-evolution .ev-clades{top:44px;scroll-padding:0 10px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
+  #ta-evolution .ev-clades.end{-webkit-mask-image:none;mask-image:none}
+  #ta-evolution .ev-clades::after{content:"";flex:none;width:26px}
+  #ta-evolution .ev-clades button{min-height:44px;position:relative;isolation:isolate;background:transparent;border-color:transparent}
+  #ta-evolution .ev-clades button::before{content:"";position:absolute;left:0;right:0;top:6px;bottom:6px;z-index:-1;border:1px solid var(--line2,#2a2d33);border-radius:999px;background:var(--panel,#14161a)}
+  #ta-evolution .ev-clades button:hover,#ta-evolution .ev-clades button[aria-pressed="true"]{border-color:transparent}
+  #ta-evolution .ev-clades button:hover::before,#ta-evolution .ev-clades button[aria-pressed="true"]::before{border-color:${GOLD}}
   #ta-evolution.has-sel .ev-ctl{display:none}
   #ta-evolution .ev-sel{left:0;right:0;bottom:0;width:auto;max-height:68%;overflow-y:auto;border-radius:18px 18px 0 0;border-width:1px 0 0;padding:10px 14px calc(14px + env(safe-area-inset-bottom,0px))}
   #ta-evolution .ev-sel-media{display:block;position:relative;aspect-ratio:16/10;max-height:26vh;margin:0 auto 10px;border-radius:12px;overflow:hidden;background:#08090b;border:1px solid rgba(215,185,134,.5)}
@@ -107,6 +116,13 @@ html.ta-evo-on #atlas,html.ta-evo-on #rail,html.ta-evo-on #sheet,html.ta-evo-on 
   #ta-evolution .ev-sel-head b{font-size:12.5px}
   #ta-evolution .ev-act button,#ta-evolution .ev-lin button{min-height:38px}
   #ta-evolution .ev-vhost{display:none!important}
+}
+@media (max-width:480px){
+  /* Six equal-priority controls on one row: short labels (full names stay in aria-label) so nothing clips at 360px. */
+  #ta-evolution .ev-ctl{right:auto;max-width:calc(100% - 16px);gap:5px}
+  #ta-evolution .ev-ctl button{padding:8px 10px}
+  #ta-evolution .ev-ctl .ev-l{display:none}
+  #ta-evolution .ev-ctl .ev-s{display:inline}
 }
 `;
 
@@ -389,8 +405,12 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, a
     L.clades.forEach((c, i) => strip.append(el("button", { type: "button", "data-clade": i, "aria-pressed": "false", text: `Clade ${i + 1}${hasCrown(c) ? " ★" : ""}`, onclick: () => { select(null); frameClade(i, { animate: true }); } })));
     if (L.shelf.length) strip.append(el("button", { type: "button", "data-clade": "shelf", "aria-pressed": "false", text: "Shelf", onclick: () => { select(null); frameShelf({ animate: true }); } }));
     strip.append(el("button", { type: "button", "data-clade": "all", "aria-pressed": "false", text: "All", onclick: () => { select(null); fit({ animate: true }); activeClade = "all"; syncStrip(); } }));
-    syncStrip();
+    syncStrip(); stripEdge();
   }
+  /** The right-edge fade means "more chips this way"; drop it once the last chip is in view. */
+  function stripEdge() { strip.classList.toggle("end", strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 2); }
+  strip.addEventListener("scroll", stripEdge, { passive: true });
+  addEventListener("resize", stripEdge, { passive: true });
 
   /** Fly the camera onto one specimen so its card is legible and clear of the bottom sheet. */
   function focusNode(id, { animate = true } = {}) {
@@ -535,14 +555,16 @@ export async function mountEvolutionView({ shell, store, registerPanel = null, a
   const modal = el("div", { class: "ev-modal", role: "dialog", "aria-label": "Showcase film" }, modalVideo,
     el("button", { type: "button", text: "Close", onclick: () => { modal.classList.remove("on"); modalVideo.pause(); } }));
   panel.append(modal);
-  const deadBtn = el("button", { type: "button", class: "ev-dead ev-bonly", text: "Fold dead ends", onclick: () => {
+  /** Long label for wide screens, short one for phones under 480px; the long one is also the accessible name. */
+  const label = (btn, long, short) => { btn.replaceChildren(el("span", { class: "ev-l", text: long }), el("span", { class: "ev-s", "aria-hidden": "true", text: short })); btn.setAttribute("aria-label", long.replace(/^▶\s*/, "")); return btn; };
+  const deadBtn = label(el("button", { type: "button", class: "ev-dead ev-bonly", onclick: () => {
     showDead = !showDead; L = layoutNodes(nodes, { showDead }); ({ pos, width, height, byId } = L); buildEdges(); buildStrip();
-    deadBtn.textContent = showDead ? "Fold dead ends" : "Show dead ends"; clearSel(); homeFrame(); buildGallery();
-  } });
+    label(deadBtn, showDead ? "Fold dead ends" : "Show dead ends", showDead ? "Fold" : "Unfold"); clearSel(); homeFrame(); buildGallery();
+  } }), "Fold dead ends", "Fold");
   ctl.append(
-    el("button", { type: "button", class: "ev-showcase", text: "▶ Showcase", onclick: () => { modal.classList.add("on"); modalVideo.play?.().catch(() => {}); } }),
+    label(el("button", { type: "button", class: "ev-showcase", onclick: () => { modal.classList.add("on"); modalVideo.play?.().catch(() => {}); } }), "▶ Showcase", "▶ Film"),
     deadBtn,
-    el("button", { type: "button", class: "ev-saveall", text: "Save all", onclick: () => saveToLibrary(nodes.filter((n) => n.status !== "alive")) }),
+    label(el("button", { type: "button", class: "ev-saveall", onclick: () => saveToLibrary(nodes.filter((n) => n.status !== "alive")) }), "Save all", "Save all"),
     el("button", { type: "button", class: "ev-bonly", text: "−", "aria-label": "Zoom out", onclick: () => zoomAt(0.8, undefined, undefined, { animate: true }) }),
     el("button", { type: "button", class: "ev-bonly", text: "+", "aria-label": "Zoom in", onclick: () => zoomAt(1.25, undefined, undefined, { animate: true }) }),
     el("button", { type: "button", class: "ev-bonly", text: "Fit", onclick: () => fit({ animate: true }) }));

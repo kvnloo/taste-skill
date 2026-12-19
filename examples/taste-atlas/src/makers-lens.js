@@ -238,7 +238,8 @@ export function mountMakersLens(api, { store, shell = null, drawer = null } = {}
   const viewBar = el("div", { id: "ta-view", role: "group", "aria-label": "View" });
   const bAtlas = el("button", { type: "button", "data-view": "atlas", "aria-pressed": "true", text: "Atlas", onclick: () => sh.set({ view: "atlas" }, { push: true }) });
   const bLib = el("button", { type: "button", "data-view": "library", "aria-pressed": "false", text: "Library", onclick: () => sh.set({ view: "library" }, { push: true }) });
-  viewBar.append(bAtlas, bLib);
+  const bEvo = el("button", { type: "button", "data-view": "evolution", "aria-pressed": "false", text: "Evolution", onclick: () => sh.set({ view: "evolution" }, { push: true }) });
+  viewBar.append(bAtlas, bLib, bEvo);
 
   // Theme toggle: the engine owns the theme (api.setTheme persists it as localStorage "atlas-theme"); this is only a
   // visible, touch-sized way to flip it, kept in sync with the command menu, the "t" key and other tabs.
@@ -386,7 +387,8 @@ export function mountMakersLens(api, { store, shell = null, drawer = null } = {}
     bLib.setAttribute("aria-pressed", String(view === "library"));
     bTech.setAttribute("aria-pressed", String(lens === "technique"));
     bMake.setAttribute("aria-pressed", String(lens === "makers"));
-    toggle.hidden = view === "library";
+    bEvo.setAttribute("aria-pressed", String(view === "evolution"));
+    toggle.hidden = view === "library" || view === "evolution";
     const showMakers = isMakers();
     panel.classList.toggle("on", showMakers);
     panel.setAttribute("aria-hidden", String(!showMakers));

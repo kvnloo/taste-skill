@@ -423,7 +423,7 @@ test("GitHub import paginates via the Link header, returns nextPage and OpenGrap
     return jsonResp(200, page === 1 ? [repo(1), repo(2)] : [repo(3)], page === 1 ? { link: '<https://api.github.com/user/starred?page=2>; rel="next"' } : {});
   };
   const res = mockRes();
-  await ghHandler(sessionReq({ github: { user: { handle: "@octo" }, accessToken: "gh-secret" } }, { maxPages: 1 }), res, { fetch: fetchImpl });
+  await ghHandler(sessionReq({ github: { user: { handle: "@octo" }, accessToken: "gh-secret" } }, { maxPages: 1 }), res, { fetch: fetchImpl, now: NOW });
   let out = res.json();
   assert.equal(out.ok, true);
   assert.equal(out.source, "github");
@@ -434,7 +434,7 @@ test("GitHub import paginates via the Link header, returns nextPage and OpenGrap
   assert.ok(!res.body.includes("gh-secret"));
 
   const res2 = mockRes();
-  await ghHandler(sessionReq({ github: { user: { handle: "@octo" }, accessToken: "gh-secret" } }, { maxPages: 3, page: 2 }), res2, { fetch: fetchImpl });
+  await ghHandler(sessionReq({ github: { user: { handle: "@octo" }, accessToken: "gh-secret" } }, { maxPages: 3, page: 2 }), res2, { fetch: fetchImpl, now: NOW });
   out = res2.json();
   assert.equal(out.items.length, 1);
   assert.equal(out.nextPage, null);
@@ -443,7 +443,7 @@ test("GitHub import paginates via the Link header, returns nextPage and OpenGrap
 
 test("GitHub import error codes", async () => {
   const conn = { github: { user: { handle: "@octo" }, accessToken: "gh-secret" } };
-  const run = async (status) => { const r = mockRes(); await ghHandler(sessionReq(conn, {}), r, { fetch: async () => jsonResp(status, {}) }); return [r.statusCode, r.json().error]; };
+  const run = async (status) => { const r = mockRes(); await ghHandler(sessionReq(conn, {}), r, { fetch: async () => jsonResp(status, {}), now: NOW }); return [r.statusCode, r.json().error]; };
   assert.deepEqual(await run(401), [401, "GITHUB_TOKEN_EXPIRED"]);
   assert.deepEqual(await run(403), [429, "GITHUB_RATE_LIMITED"]);
   assert.deepEqual(await run(500), [502, "GITHUB_API_ERROR"]);

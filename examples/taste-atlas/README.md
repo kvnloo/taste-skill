@@ -15,6 +15,14 @@ so the atlas ships no third-party images. The structure takes its idea from Jaso
 motion principles). It is a separate, fuller take on `examples/visual-reference-atlas`
 (purpose → material → decision → reference).
 
+## Evolution Board (Creature Machine) & References
+
+On the Creature Machine branch (`director/creature-atlas-t_64d07c29`, live at `https://creature-machine.vercel.app`), Taste Atlas adds a native-DPR canvas **Evolution Board** view (`?view=evolution`) with bidirectional Library saving (`Creatures` collection) and bloom video inspection.
+
+- **Original artwork & 5-stage guide:** Florian Baumann (`@_florianbaumann`) — [thread & guide](https://x.com/_florianbaumann/status/2131483088173617181)
+- **Realtime WebGPU + TSL + node-graph benchmark:** Theo Tillberg (`@theo_t`) — [Shoal demo (`26121410-shoal`)](https://sketch.async.systems/26121410-shoal/) · [X post](https://x.com/theo_t/status/2132436570321859065) *(note: `sketch.async.systems` / `shoal` source repo is private)*
+- **Theo Tillberg's public Three.js creative-coding repo:** [ttillberg/codevember-2026](https://github.com/ttillberg/codevember-2026) (MIT, [live](https://ttillberg.github.io/codevember-2026/)) — same author & Three.js + agentic Playwright capture harness
+
 ## Two ways to run it
 
 The same app runs in two modes. They differ in where your data lives, so read this before importing anything.

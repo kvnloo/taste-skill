@@ -8,7 +8,7 @@
 
 import { LIBRARY_TABS, SORT_MODES } from "./library-model.js";
 
-export const VIEW_IDS = Object.freeze(["atlas", "library"]);
+export const VIEW_IDS = Object.freeze(["atlas", "library", "evolution"]);
 export const LENS_IDS = Object.freeze(["technique", "makers"]);
 export const DEFAULTS = Object.freeze({ view: "atlas", lens: "technique", focus: null, collection: "", source: "all", sort: "newest", tab: "all", q: "" });
 
